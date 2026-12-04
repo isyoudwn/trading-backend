@@ -66,8 +66,16 @@ class MergedDomainMappingTest {
                 .strategyId(strategy.getId())
                 .tradeId("0000123456")
                 .build());
-        tradeExecutionRepository.save(
-                TradeExecution.create(order, TradeExecutionStatus.FILLED, 10, 70000.0, stock));
+        // 체결 쓰기는 execution-service 몫이라 여기서는 읽기 모델에 테스트 데이터만 넣는다
+        tradeExecutionRepository.save(TradeExecution.builder()
+                .stockOrder(order)
+                .tradeSide(TradeSide.BUY)
+                .quantity(10)
+                .price(new BigDecimal("70000"))
+                .status(TradeExecutionStatus.FILLED)
+                .executionTime(java.time.LocalDateTime.now())
+                .stock(stock)
+                .build());
 
         Long strategyIdOfOrder = transactionTemplate.execute(status ->
                 stockOrderRepository.findById(order.getId()).orElseThrow().getStrategy().getId());

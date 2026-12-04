@@ -6,13 +6,17 @@ import com.pda.trading_service.order.domain.TradeSide;
 import com.pda.trading_service.execution.domain.dto.TradeExecutionDto;
 import com.pda.trading_service.order.domain.StockOrder;
 import jakarta.persistence.*;
+import org.hibernate.annotations.Immutable;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import lombok.*;
 
+/**
+ * 체결 내역 읽기 모델. 쓰기는 execution-service가 한다(trading-service는 조회만).
+ */
 @Entity
+@Immutable
 @Getter
-@Setter
 @Builder
 @AllArgsConstructor
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -52,26 +56,6 @@ public class TradeExecution extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "code")
     private Stock stock;
-
-    /** 상태 업데이트 */
-    public void updateStatus(TradeExecutionStatus newStatus) {
-        this.status = newStatus;
-    }
-
-    public static TradeExecution create(StockOrder stockOrder,
-                                        TradeExecutionStatus tradeExecutionStatus,
-                                        int filledQuantity,
-                                        double avgPrice, Stock stock) {
-        return TradeExecution.builder()
-                .stockOrder(stockOrder)
-                .tradeSide(stockOrder.getTradeSide())
-                .status(tradeExecutionStatus)
-                .quantity(filledQuantity)
-                .price(BigDecimal.valueOf(avgPrice))
-                .executionTime(LocalDateTime.now())
-                .stock(stock)
-                .build();
-    }
 
     public TradeExecutionDto toDto() {
         return new TradeExecutionDto(

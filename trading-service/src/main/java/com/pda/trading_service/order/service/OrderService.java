@@ -3,7 +3,6 @@ package com.pda.trading_service.order.service;
 import com.pda.common_service.exception.MemberException;
 import com.pda.common_service.exception.OrderException;
 import com.pda.trading_service.order.event.OrderCreatedEvent;
-import com.pda.trading_service.execution.queue.TradeExecutionQueue;
 import com.pda.trading_service.order.service.dto.OrderEventDto;
 import com.pda.trading_service.account.service.kis.KisBalanceService;
 import com.pda.trading_service.account.service.kis.dto.KisBalanceResponse;

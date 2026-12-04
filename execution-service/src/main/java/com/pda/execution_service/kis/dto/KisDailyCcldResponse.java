@@ -1,4 +1,4 @@
-package com.pda.trading_service.execution.service.dto;
+package com.pda.execution_service.kis.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;

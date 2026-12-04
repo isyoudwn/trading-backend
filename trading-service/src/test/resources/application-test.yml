@@ -20,6 +20,11 @@ spring:
   data:
     mongodb:
       uri: mongodb://localhost:27017/test
+  kafka:
+    bootstrap-servers: ${spring.embedded.kafka.brokers:localhost:9092}
+    # 리스너는 Kafka를 띄우는 테스트에서만 켠다.
+    listener:
+      auto-startup: false
 
 strategy:
   template:
@@ -32,3 +37,8 @@ kis:
 
 openai:
   api-key: test-openai-key
+
+# 아웃박스 릴레이는 테스트에서 직접 호출한다.
+outbox:
+  relay:
+    enabled: false

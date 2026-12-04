@@ -4,6 +4,17 @@ spring:
       - optional:classpath:application-common.yml
   application:
     name: trading-service
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:my-cluster-kafka-bootstrap.kafka:9092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      group-id: trading-service
+      auto-offset-reset: earliest
+    listener:
+      ack-mode: record
   data:
     mongodb:
       uri: ${SPRING_DATA_MONGODB_URI}
@@ -19,6 +30,12 @@ spring:
     database-platform: ${SPRING_JPA_DATABASE_PLATFORM:org.hibernate.dialect.MariaDBDialect}
 server:
   port: 8082
+
+# 주문계 아웃박스 (ORDER_ACCEPTED)
+outbox:
+  poll-interval: 3s
+  confirm-timeout: 10s
+  batch-size: 100
 
 # Kubernetes 설정
 kubernetes:

@@ -17,7 +17,7 @@ AWS_ACCOUNT_ID="618221165332"
 ECR_REGISTRY="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
 
 # 빌드할 서비스 목록
-SERVICES=("auth-service" "trading-service")
+SERVICES=("auth-service" "trading-service" "execution-service")
 
 echo -e "${YELLOW}🔐 ECR 로그인 중...${NC}"
 aws ecr get-login-password --region ${AWS_REGION} | docker login --username AWS --password-stdin ${ECR_REGISTRY}

@@ -15,6 +15,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 		"com.pda.trading_service.account.repository",
 		"com.pda.trading_service.strategy.repository.jpa",
 		"com.pda.trading_service.order.repository",
+		"com.pda.trading_service.order.outbox",
+		"com.pda.trading_service.order.messaging",
 		"com.pda.trading_service.execution.repository",
 		"com.pda.common_service.user.repository",
 		"com.pda.common_service.stock.repository"

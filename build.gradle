@@ -81,6 +81,10 @@ project(":trading-service") {
     dependencies {
         implementation project(":common-service")
 
+        // kafka (주문계 ↔ 체결계 이벤트)
+        implementation 'org.springframework.kafka:spring-kafka'
+        testImplementation 'org.springframework.kafka:spring-kafka-test'
+
         // websocket
         implementation 'org.springframework.boot:spring-boot-starter-websocket'
         implementation 'org.springframework:spring-websocket'
@@ -99,7 +103,21 @@ project(":trading-service") {
     }
 }
 
+project(":execution-service") {
+    dependencies {
+        implementation project(":common-service")
+
+        // kafka (주문계 ↔ 체결계 이벤트)
+        implementation 'org.springframework.kafka:spring-kafka'
+        testImplementation 'org.springframework.kafka:spring-kafka-test'
+    }
+}
+
 project(":common-service") {
+    dependencies {
+        // 아웃박스 발행기용. 실제 의존성은 쓰는 서비스가 추가한다.
+        compileOnly 'org.springframework.kafka:spring-kafka'
+    }
     bootJar {
         enabled = false
     }

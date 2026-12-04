@@ -6,7 +6,7 @@ import com.pda.common_service.response.ResponseMessage;
 import com.pda.trading_service.order.domain.OrderStatus;
 import com.pda.trading_service.order.domain.StockOrder;
 import com.pda.trading_service.order.event.OrderCreatedEvent;
-import com.pda.trading_service.execution.queue.TradeExecutionQueue;
+import com.pda.trading_service.order.outbox.OrderAcceptedOutbox;
 import com.pda.trading_service.order.repository.StockOrderRepository;
 import com.pda.trading_service.order.service.dto.OrderEventDto;
 import com.pda.trading_service.order.service.kis.KisOrderService;
@@ -25,7 +25,7 @@ public class KisOrderEventListener {
 
     private final KisOrderService kisOrderService;
     private final StockOrderRepository stockOrderRepository;
-    private final TradeExecutionQueue tradeExecutionQueue;
+    private final OrderAcceptedOutbox orderAcceptedOutbox;
 
     @Async
     @EventListener
@@ -50,7 +50,8 @@ public class KisOrderEventListener {
                 order.updateStatus(OrderStatus.CREATED);
                 order.updateTradeId(orderNumber);
                 stockOrderRepository.save(order);
-                tradeExecutionQueue.enqueue(order);
+                // 체결계에 접수 사실을 알린다 (같은 트랜잭션에 아웃박스 기록, 커밋 후 발행)
+                orderAcceptedOutbox.append(order, dto.memberId(), dto.stockCode());
             }
 
         } catch (Exception e) {

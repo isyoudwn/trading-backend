@@ -1,5 +1,7 @@
 > **참고:** strategy-service는 trading-service로 합쳐졌다(전략·계좌·주문 = trading-service, 포트 8082). 아래의 strategy-service 관련 단계는 더 이상 필요 없고, 전략 기능의 MongoDB·OpenAI 설정은 trading-service에 넣는다.
 
+> **참고:** 체결 처리는 execution-service(포트 8083)로 분리됐다. trading-service와 execution-service는 Kafka 토픽 `trading.order.accepted`, `trading.trade.filled`로 주고받는다(아웃박스 + 인박스, `event_id`로 중복 판별). 두 서비스 모두 `KAFKA_BOOTSTRAP_SERVERS`(기본 `my-cluster-kafka-bootstrap.kafka:9092`)와 공용 DB·Redis 설정이 필요하다. 처리 실패 메시지는 `{토픽}-dlt`로 간다.
+
 # Backend Services Deployment Guide
 
 이 가이드는 멀티모듈 백엔드 서비스들을 Kubernetes 파드로 배포하는 방법을 설명합니다.
