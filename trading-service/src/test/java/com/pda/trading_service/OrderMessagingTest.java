@@ -94,7 +94,7 @@ class OrderMessagingTest {
                 List.of(new KisBalanceResponse.Summary("10000000", "10000000", "10000000"))));
         given(kisOrderService.orderBuy(any())).willReturn(kisSuccess("0000777777"));
 
-        orderService.createOrder(member.getId(),
+        orderService.createOrder(
                 new OrderCreateReqDto(strategy.getId(), 3, new BigDecimal("70000"), "005930", "BUY"));
 
         StockOrder order = stockOrderRepository.findByTradeId("0000777777").orElseThrow();

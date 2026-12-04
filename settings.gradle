@@ -1,5 +1,4 @@
 rootProject.name = 'final-project'
-include 'market-service'
 include 'auth-service'
 include 'trading-service'
 include 'execution-service'

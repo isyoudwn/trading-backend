@@ -612,7 +612,22 @@ public class StrategyCodeGenerator {
                 print(f"⚠️ 전략 중지 API 오류: {e}")
                 return False
 
-        def send_buy_order(qty, price=0):
+        def latest_price():
+            # 가장 최근에 받은 시세: 틱 체결가 → 봉·지표의 종가 순. 주문계가 예수금을 묶는 기준가로 쓴다.
+            tick = latest_data.get(f"candles.{SYMBOL}.tick", {})
+            if tick.get('price'):
+                return float(tick['price'])
+            for topic, data in latest_data.items():
+                if topic.startswith(f"candles.{SYMBOL}.") or topic.startswith(f"indicators.{SYMBOL}."):
+                    if isinstance(data, dict) and data.get('c'):
+                        return float(data['c'])
+            return None
+
+        def send_buy_order(qty, price=None):
+            price = price or latest_price()
+            if not price:
+                print(f"❌ 매수 보류: {SYMBOL} 시세를 아직 받지 못함")
+                return False
             try:
                 resp = requests.post(
                     f"{TRADING_SERVICE_URL}/api/v1/order",
@@ -635,7 +650,8 @@ public class StrategyCodeGenerator {
                 print(f"❌ 매수 오류: {e}")
                 return False
 
-        def send_sell_order(qty, price=0):
+        def send_sell_order(qty, price=None):
+            price = price or latest_price() or 0
             try:
                 resp = requests.post(
                     f"{TRADING_SERVICE_URL}/api/v1/order",

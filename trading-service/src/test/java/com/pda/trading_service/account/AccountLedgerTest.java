@@ -122,7 +122,7 @@ class AccountLedgerTest {
 
     @Test
     void 매수_주문은_돈을_묶고_체결되면_예수금과_보유수량에_반영된다() {
-        orderService.createOrder(member.getId(), buy(10, "70000"));
+        orderService.createOrder(buy(10, "70000"));
         Long orderId = lastOrderId();
         Account account = account();
 
@@ -149,7 +149,7 @@ class AccountLedgerTest {
     @Test
     void 돈이_모자라면_주문을_만들지_않고_KIS도_부르지_않는다() {
         // 70000 × 14 × 1.05 = 1029000 > 1000000
-        assertThatThrownBy(() -> orderService.createOrder(member.getId(), buy(14, "70000")))
+        assertThatThrownBy(() -> orderService.createOrder(buy(14, "70000")))
                 .isInstanceOf(OrderException.class);
 
         assertThat(orderCount()).isZero();
@@ -159,8 +159,35 @@ class AccountLedgerTest {
     }
 
     @Test
+    void 기준가_없는_매수나_전략과_다른_종목_주문은_받지_않는다() {
+        assertThatThrownBy(() -> orderService.createOrder(buy(1, "0")))
+                .isInstanceOf(OrderException.class);
+        assertThatThrownBy(() -> orderService.createOrder(
+                new OrderCreateReqDto(strategy.getId(), 1, null, CODE, "BUY")))
+                .isInstanceOf(OrderException.class);
+        assertThatThrownBy(() -> orderService.createOrder(
+                new OrderCreateReqDto(strategy.getId(), 1, new BigDecimal("70000"), "000660", "BUY")))
+                .isInstanceOf(OrderException.class);
+        assertThatThrownBy(() -> orderService.createOrder(buy(0, "70000")))
+                .isInstanceOf(OrderException.class);
+
+        assertThat(orderCount()).isZero();
+        then(kisOrderService).should(never()).orderBuy(any());
+    }
+
+    @Test
+    void 주문은_전략_주인의_계좌에서_묶는다() {
+        // 종목 코드를 빼고 보내도 전략 종목으로 주문한다
+        orderService.createOrder(new OrderCreateReqDto(strategy.getId(), 1, new BigDecimal("70000"), null, "BUY"));
+
+        assertThat(account().getReservedCash()).isEqualByComparingTo("73500");
+        assertThat(ledgerRepository.findBySourceKey("ORDER:" + lastOrderId() + ":RESERVE").orElseThrow().getStockCode())
+                .isEqualTo(CODE);
+    }
+
+    @Test
     void 매도_주문은_주식을_묶고_체결되면_예수금이_늘어난다() {
-        orderService.createOrder(member.getId(), sell(5, "70000"));
+        orderService.createOrder(sell(5, "70000"));
         Long orderId = lastOrderId();
         Account account = account();
         assertThat(position(account).getReservedQuantity()).isEqualTo(5);
@@ -177,9 +204,9 @@ class AccountLedgerTest {
 
     @Test
     void 매도_주문이_묶인_수량은_다른_매도에_쓸_수_없다() {
-        orderService.createOrder(member.getId(), sell(15, "70000"));
+        orderService.createOrder(sell(15, "70000"));
 
-        assertThatThrownBy(() -> orderService.createOrder(member.getId(), sell(6, "70000")))
+        assertThatThrownBy(() -> orderService.createOrder(sell(6, "70000")))
                 .isInstanceOf(OrderException.class);
         assertThat(orderCount()).isEqualTo(1);
         assertReconciled(account().getId());
@@ -191,7 +218,7 @@ class AccountLedgerTest {
         rejected.setResultCode("1");
         given(kisOrderService.orderBuy(any())).willReturn(rejected);
 
-        orderService.createOrder(member.getId(), buy(10, "70000"));
+        orderService.createOrder(buy(10, "70000"));
         Long orderId = lastOrderId();
 
         assertThat(stockOrderRepository.findById(orderId).orElseThrow().getOrderStatus()).isEqualTo(OrderStatus.FAIL);
@@ -205,9 +232,9 @@ class AccountLedgerTest {
 
     @Test
     void 미체결_만료되면_묶은_돈을_풀고_체결된_주문의_만료는_무시한다() {
-        orderService.createOrder(member.getId(), buy(10, "70000"));
+        orderService.createOrder(buy(10, "70000"));
         Long expiredOrder = lastOrderId();
-        orderService.createOrder(member.getId(), buy(2, "70000"));
+        orderService.createOrder(buy(2, "70000"));
         Long filledOrder = lastOrderId();
         tradeFilledHandler.handle(UUID.randomUUID().toString(), filled(filledOrder, "BUY", 2, "70000"));
 
@@ -224,7 +251,7 @@ class AccountLedgerTest {
 
     @Test
     void 만료로_푼_뒤에_체결이_와도_한_번만_반영된다() {
-        orderService.createOrder(member.getId(), buy(10, "70000"));
+        orderService.createOrder(buy(10, "70000"));
         Long orderId = lastOrderId();
         orderExpiredHandler.handle(UUID.randomUUID().toString(), expired(orderId));
 
@@ -248,7 +275,7 @@ class AccountLedgerTest {
         Callable<Boolean> task = () -> {
             start.await();
             try {
-                orderService.createOrder(member.getId(), buy(6, "70000"));
+                orderService.createOrder(buy(6, "70000"));
                 return true;
             } catch (OrderException e) {
                 return false;

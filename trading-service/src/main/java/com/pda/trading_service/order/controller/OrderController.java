@@ -20,8 +20,8 @@ public class OrderController {
 
     @PostMapping("")
     public ResponseEntity<ApiResponse<String>> createOrder(@RequestBody OrderCreateReqDto orderCreateReqDto) {
-        Long userId = 1L;
-        orderService.createOrder(userId, orderCreateReqDto);
+        // 주문한 회원은 전략 주인으로 정한다 (전략 Pod가 호출)
+        orderService.createOrder(orderCreateReqDto);
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success(ResponseMessage.ORDER_CREATE_SUCCESS.getCode(),

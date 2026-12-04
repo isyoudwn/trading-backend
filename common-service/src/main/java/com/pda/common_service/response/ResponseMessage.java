@@ -84,6 +84,7 @@ public enum ResponseMessage {
      */
     ORDER_CREATE_SUCCESS("ORDER_CREATE_SUCCESS", "주문 생성 완료"),
     ORDER_CREATE_FAIL("ORDER_CREATE_FAIL", "주문 생성 실패"),
+    INVALID_ORDER_REQUEST("INVALID_ORDER_REQUEST", "주문 수량·기준가·종목이 올바르지 않습니다."),
     DEPOSIT_DEFICIENT("DEPOSIT_DEFICIENT", "예수금이 부족합니다"),
     STOCK_QUANTITY_DEFICIENT("STOCK_QUANTITY_DEFICIENT", "보유 주식이 부족합니다"),
     ORDER_NOT_FOUND("ORDER_NOT_FOUND", "주문을 찾을 수 없습니다"),
