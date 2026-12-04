@@ -5,9 +5,11 @@ import com.pda.common_service.response.ResponseMessage;
 import com.pda.strategy_service.service.mongodb.StrategyTemplateService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 @Component
+@ConditionalOnProperty(name = "strategy.template.init-on-startup", havingValue = "true", matchIfMissing = true)
 @RequiredArgsConstructor
 public class StrategyTemplateInitializer implements CommandLineRunner {
 
