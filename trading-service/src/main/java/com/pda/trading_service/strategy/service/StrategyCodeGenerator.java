@@ -154,6 +154,7 @@ public class StrategyCodeGenerator {
         KAFKA_BROKERS = os.getenv("KAFKA_BROKERS", "my-cluster-kafka-bootstrap.kafka:9092")
         TRADING_SERVICE_URL = os.getenv("TRADING_SERVICE_URL", "http://trading-service.backend:8082")
         STRATEGY_SERVICE_URL = os.getenv("STRATEGY_SERVICE_URL", "http://trading-service.backend:8082")
+        ORDER_TOKEN = os.getenv("ORDER_TOKEN", "")
 
         print("=" * 60)
         print(f"전략: %s")
@@ -638,7 +639,7 @@ public class StrategyCodeGenerator {
                         "stockCode": SYMBOL,
                         "orderType": "BUY"
                     },
-                    headers={"Content-Type": "application/json"},
+                    headers={"Content-Type": "application/json", "X-Strategy-Token": ORDER_TOKEN},
                     timeout=10
                 )
                 if resp.status_code in [200, 201]:
@@ -662,7 +663,7 @@ public class StrategyCodeGenerator {
                         "stockCode": SYMBOL,
                         "orderType": "SELL"
                     },
-                    headers={"Content-Type": "application/json"},
+                    headers={"Content-Type": "application/json", "X-Strategy-Token": ORDER_TOKEN},
                     timeout=10
                 )
                 if resp.status_code in [200, 201]:

@@ -7,6 +7,8 @@ import io.kubernetes.client.openapi.apis.CoreV1Api;
 import io.kubernetes.client.openapi.models.*;
 import io.kubernetes.client.util.Config;
 import lombok.extern.slf4j.Slf4j;
+import com.pda.trading_service.order.security.StrategyOrderToken;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -24,6 +26,9 @@ import java.util.Map;
 public class KubernetesPodManager {
 
   private CoreV1Api coreV1Api;
+
+  @Autowired
+  private StrategyOrderToken strategyOrderToken;
 
   // EKS 설정
   @Value("${kubernetes.namespace:backend}")
@@ -208,6 +213,8 @@ public class KubernetesPodManager {
     // 환경 변수 설정
     List<V1EnvVar> envVars = List.of(
         createEnvVar("STRATEGY_ID", String.valueOf(strategyId)),
+        // 이 전략으로만 주문할 수 있는 토큰 (POST /api/v1/order의 X-Strategy-Token)
+        createEnvVar("ORDER_TOKEN", strategyOrderToken.issue(strategyId)),
         createEnvVar("MEMBER_ID", String.valueOf(memberId)),
         createEnvVar("SYMBOL", symbol),
         createEnvVar("KAFKA_BROKERS", kafkaBrokers),

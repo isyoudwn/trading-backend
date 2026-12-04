@@ -37,6 +37,11 @@ outbox:
   confirm-timeout: 10s
   batch-size: 100
 
+# 전략 Pod 주문 토큰용 비밀키 (32바이트 이상, 필수). 바꾸면 떠 있는 Pod는 다시 띄워야 주문할 수 있다.
+strategy:
+  order-token:
+    secret: ${STRATEGY_ORDER_TOKEN_SECRET}
+
 # Kubernetes 설정
 kubernetes:
   namespace: backend

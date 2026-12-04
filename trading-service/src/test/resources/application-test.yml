@@ -29,6 +29,8 @@ spring:
 strategy:
   template:
     init-on-startup: false
+  order-token:
+    secret: test-strategy-order-token-secret-0123456789
 
 kis:
   admin:
