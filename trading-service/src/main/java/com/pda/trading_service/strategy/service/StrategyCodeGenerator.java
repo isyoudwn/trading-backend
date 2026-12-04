@@ -601,7 +601,7 @@ public class StrategyCodeGenerator {
             try:
                 resp = requests.post(
                     f"{STRATEGY_SERVICE_URL}/api/v1/strategies/{STRATEGY_ID}/stop",
-                    params={"memberId": MEMBER_ID},
+                    headers={"X-Strategy-Token": ORDER_TOKEN},
                     timeout=10
                 )
                 if resp.status_code in [200, 201]:

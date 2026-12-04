@@ -107,6 +107,14 @@ public class StrategyRunnerServiceImpl implements StrategyRunnerService {
    */
   @Override
   @Transactional
+  public void strategyStopByPod(Long strategyId) {
+    Long ownerId = strategyRepository.findWithMemberAndStockById(strategyId)
+        .orElseThrow(() -> new StrategyException(ResponseMessage.STRATEGY_NOT_FOUND))
+        .getMember().getId();
+    strategyStop(strategyId, ownerId);
+  }
+
+  @Override
   public void strategyStop(Long strategyId, Long memberId) {
     log.info("⏹️ 전략 실행 중지 요청 - strategyId: {}, memberId: {}", strategyId, memberId);
 

@@ -24,6 +24,13 @@ public interface StrategyRunnerService {
   void strategyStop(Long strategyId, Long memberId);
 
   /**
+   * 전략 Pod가 스스로 멈출 때 쓴다. 토큰 확인은 호출자가 하고, 회원은 전략 주인으로 정한다.
+   *
+   * @param strategyId 전략 ID
+   */
+  void strategyStopByPod(Long strategyId);
+
+  /**
    * 전략 Pod 실행 상태 확인
    * 
    * @param strategyId 전략 ID

@@ -3,10 +3,12 @@ package com.pda.trading_service.strategy.controller;
 import com.pda.common_service.authentication.Accessor;
 import com.pda.common_service.authentication.Auth;
 import com.pda.common_service.authentication.MemberOnly;
+import com.pda.common_service.exception.AuthException;
 import com.pda.common_service.response.ApiResponse;
 import com.pda.common_service.response.ResponseMessage;
 import com.pda.common_service.user.domain.Member;
 import com.pda.common_service.user.domain.dto.MemberDto;
+import com.pda.trading_service.order.security.StrategyOrderToken;
 import com.pda.trading_service.strategy.controller.dto.StrategyResponse.ReadStrategies;
 import com.pda.trading_service.strategy.controller.dto.StrategyResponse.ReadStrategy;
 import com.pda.trading_service.strategy.domain.Strategy;
@@ -27,6 +29,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -38,6 +41,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class StrategyController {
   private final StrategyService strategyService;
   private final StrategyRunnerService strategyRunnerService;
+  private final StrategyOrderToken strategyOrderToken;
   private final StrategyCodeGenerator strategyCodeGenerator;
   private final StrategyCodeSummaryService strategyCodeSummaryService;
 
@@ -126,14 +130,24 @@ public class StrategyController {
   }
 
   /**
-   * 전략 실행 중지
+   * 전략 실행 중지.
+   * 전략 Pod는 X-Strategy-Token(그 전략의 토큰)을 보내고, 이때 회원은 전략 주인으로 정한다.
+   * 헤더가 없으면 사용자 화면 호출로 보고 기존처럼 memberId를 쓴다 (사용자 인증은 아직 없음).
    */
   @PostMapping("/{strategyId}/stop")
   public ResponseEntity<ApiResponse<Map<String, String>>> stopStrategy(
       @PathVariable Long strategyId,
+      @RequestHeader(value = StrategyOrderToken.HEADER, required = false) String podToken,
       @RequestParam(defaultValue = "1") Long memberId) {
 
-    strategyRunnerService.strategyStop(strategyId, memberId);
+    if (podToken != null) {
+      if (!strategyOrderToken.verify(strategyId, podToken)) {
+        throw new AuthException(ResponseMessage.TOKEN_IS_INVALID);
+      }
+      strategyRunnerService.strategyStopByPod(strategyId);
+    } else {
+      strategyRunnerService.strategyStop(strategyId, memberId);
+    }
 
     return ResponseEntity
         .ok()
