@@ -8,6 +8,7 @@ import static org.mockito.BDDMockito.given;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pda.common_service.messaging.OrderAcceptedMessage;
+import com.pda.common_service.messaging.OrderExpiredMessage;
 import com.pda.common_service.messaging.TradeFilledMessage;
 import com.pda.common_service.messaging.TradingTopics;
 import com.pda.common_service.outbox.OutboxRelay;
@@ -51,7 +52,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
  */
 @SpringBootTest(properties = "spring.kafka.listener.auto-startup=true")
 @ActiveProfiles("test")
-@EmbeddedKafka(partitions = 1, topics = {TradingTopics.ORDER_ACCEPTED, TradingTopics.TRADE_FILLED})
+@EmbeddedKafka(partitions = 1, topics = {TradingTopics.ORDER_ACCEPTED, TradingTopics.TRADE_FILLED,
+        TradingTopics.ORDER_EXPIRED})
 class ExecutionFlowTest {
 
     @Autowired KafkaTemplate<String, String> kafkaTemplate;
@@ -83,7 +85,9 @@ class ExecutionFlowTest {
         sendOrderAccepted(UUID.randomUUID().toString(), accepted(102L, "T-102", member.getId(), now));
 
         await().atMost(Duration.ofSeconds(20)).until(() -> executionOrderRepository.existsByOrderId(102L));
-        assertThat(executionOrderRepository.count()).isEqualTo(2);
+        // 다른 테스트가 만든 주문이 있을 수 있으므로 이 테스트의 주문만 센다
+        assertThat(executionOrderRepository.findAll().stream()
+                .filter(o -> o.getOrderId() == 101L || o.getOrderId() == 102L)).hasSize(2);
 
         given(kisDailyExecutionClient.findFullFill(any(), any(), eq("005930"), eq("T-101")))
                 .willReturn(Optional.of(new KisFill(10, 70000.0)));
@@ -102,7 +106,10 @@ class ExecutionFlowTest {
         assertThat(notFilled.getNextCheckAt()).isAfter(LocalDateTime.now(clock));
 
         // 커밋 직후 발행 → broker ack → PUBLISHED
-        ExecutionOutboxEvent outbox = outboxEventRepository.findAll().get(0);
+        ExecutionOutboxEvent outbox = outboxEventRepository.findAll().stream()
+                .filter(e -> "101".equals(e.getMessageKey()))
+                .findFirst()
+                .orElseThrow();
         await().atMost(Duration.ofSeconds(20)).until(() -> "PUBLISHED".equals(outboxStatus(outbox.getEventId())));
 
         try (Consumer<String, String> consumer = consumer("trade-filled-reader")) {
@@ -122,6 +129,43 @@ class ExecutionFlowTest {
             assertThat(message.filledQuantity()).isEqualTo(10);
             assertThat(message.filledPrice()).isEqualByComparingTo("70000");
             assertThat(message.tradeSide()).isEqualTo("BUY");
+        }
+    }
+
+    @Test
+    void 접수일이_지난_미체결_주문은_만료하고_ORDER_EXPIRED를_발행한다() throws Exception {
+        Member member = memberRepository.save(
+                Member.create("exec-expire-user", "pw", "테스터", "12345678-01", "app-key", "app-secret"));
+        LocalDateTime yesterday = LocalDateTime.now(clock).minusDays(1);
+        sendOrderAccepted(UUID.randomUUID().toString(), accepted(301L, "T-301", member.getId(), yesterday));
+        await().atMost(Duration.ofSeconds(20)).until(() -> executionOrderRepository.existsByOrderId(301L));
+
+        executionCheckService.expireStale(LocalDateTime.now(clock));
+        // 이미 만료된 주문은 다시 만료하지 않는다
+        executionCheckService.expireStale(LocalDateTime.now(clock));
+
+        assertThat(findByOrderId(301L).getStatus()).isEqualTo(ExecutionOrderStatus.EXPIRED);
+        Integer expiredEvents = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM execution_outbox_event WHERE event_type = 'ORDER_EXPIRED' AND message_key = '301'",
+                Integer.class);
+        assertThat(expiredEvents).isEqualTo(1);
+        String eventId = jdbcTemplate.queryForObject(
+                "SELECT event_id FROM execution_outbox_event WHERE event_type = 'ORDER_EXPIRED' AND message_key = '301'",
+                String.class);
+        await().atMost(Duration.ofSeconds(20)).until(() -> "PUBLISHED".equals(outboxStatus(eventId)));
+
+        try (Consumer<String, String> consumer = consumer("order-expired-reader")) {
+            broker.consumeFromAnEmbeddedTopic(consumer, TradingTopics.ORDER_EXPIRED);
+            ConsumerRecord<String, String> record = null;
+            for (ConsumerRecord<String, String> r : KafkaTestUtils.getRecords(consumer, Duration.ofSeconds(10))) {
+                if ("301".equals(r.key())) {
+                    record = r;
+                }
+            }
+            assertThat(record).isNotNull();
+            OrderExpiredMessage message = objectMapper.readValue(record.value(), OrderExpiredMessage.class);
+            assertThat(message.orderId()).isEqualTo(301L);
+            assertThat(message.tradeId()).isEqualTo("T-301");
         }
     }
 

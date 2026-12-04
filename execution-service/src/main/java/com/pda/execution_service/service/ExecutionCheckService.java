@@ -66,7 +66,17 @@ public class ExecutionCheckService {
         }
     }
 
+    /** 접수일이 지난 대기 주문을 하나씩 만료 처리한다(주문마다 ORDER_EXPIRED 이벤트). */
     public int expireStale(LocalDateTime now) {
-        return executionOrderRepository.expireAcceptedBefore(now.toLocalDate().atStartOfDay());
+        List<Long> staleIds = executionOrderRepository.findIdsAcceptedBefore(
+                ExecutionOrderStatus.WAITING, now.toLocalDate().atStartOfDay());
+        for (Long id : staleIds) {
+            try {
+                executionRecorder.recordExpired(id);
+            } catch (Exception e) {
+                log.error("[체결계] 만료 처리 실패. executionOrderId={}", id, e);
+            }
+        }
+        return staleIds.size();
     }
 }

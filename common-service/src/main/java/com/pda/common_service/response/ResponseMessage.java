@@ -86,7 +86,15 @@ public enum ResponseMessage {
     ORDER_CREATE_FAIL("ORDER_CREATE_FAIL", "주문 생성 실패"),
     DEPOSIT_DEFICIENT("DEPOSIT_DEFICIENT", "예수금이 부족합니다"),
     STOCK_QUANTITY_DEFICIENT("STOCK_QUANTITY_DEFICIENT", "보유 주식이 부족합니다"),
-    ORDER_NOT_FOUND("ORDER_NOT_FOUND", "주문을 찾을 수 없습니다");
+    ORDER_NOT_FOUND("ORDER_NOT_FOUND", "주문을 찾을 수 없습니다"),
+
+    /**
+     * Account (자체 계좌계)
+     */
+    ACCOUNT_NOT_FOUND("ACCOUNT_NOT_FOUND", "계좌가 없습니다"),
+    ACCOUNT_OPEN_FAIL("ACCOUNT_OPEN_FAIL", "계좌 개시에 실패했습니다"),
+    DEPOSIT_SUCCESS("DEPOSIT_SUCCESS", "입금에 성공했습니다"),
+    GET_LEDGER_SUCCESS("GET_LEDGER_SUCCESS", "계좌 원장 조회에 성공했습니다");
 
     private final String code;
     private final String message;

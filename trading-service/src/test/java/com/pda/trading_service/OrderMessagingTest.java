@@ -14,6 +14,7 @@ import com.pda.common_service.stock.repository.StockRepository;
 import com.pda.common_service.user.domain.Member;
 import com.pda.common_service.user.repository.MemberRepository;
 import com.pda.trading_service.account.service.kis.KisBalanceService;
+import com.pda.trading_service.account.service.kis.dto.KisBalanceResponse;
 import com.pda.trading_service.order.controller.dto.OrderReqDto.OrderCreateReqDto;
 import com.pda.trading_service.order.domain.OrderKind;
 import com.pda.trading_service.order.domain.OrderStatus;
@@ -30,6 +31,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.kafka.clients.consumer.Consumer;
@@ -56,7 +58,8 @@ import org.springframework.util.ReflectionUtils;
  */
 @SpringBootTest(properties = "spring.kafka.listener.auto-startup=true")
 @ActiveProfiles("test")
-@EmbeddedKafka(partitions = 1, topics = {TradingTopics.ORDER_ACCEPTED, TradingTopics.TRADE_FILLED})
+@EmbeddedKafka(partitions = 1, topics = {TradingTopics.ORDER_ACCEPTED, TradingTopics.TRADE_FILLED,
+        TradingTopics.ORDER_EXPIRED})
 class OrderMessagingTest {
 
     @Autowired KafkaTemplate<String, String> kafkaTemplate;
@@ -86,7 +89,9 @@ class OrderMessagingTest {
 
     @Test
     void 주문이_KIS에_접수되면_ORDER_ACCEPTED를_발행한다() throws Exception {
-        given(kisBalanceService.getAvailableCashSync(any(), any(), any())).willReturn(new BigDecimal("10000000"));
+        // 계좌 개시 때 한 번만 KIS 잔고를 읽는다
+        given(kisBalanceService.getBalanceSync(any())).willReturn(new KisBalanceResponse(List.of(),
+                List.of(new KisBalanceResponse.Summary("10000000", "10000000", "10000000"))));
         given(kisOrderService.orderBuy(any())).willReturn(kisSuccess("0000777777"));
 
         orderService.createOrder(member.getId(),

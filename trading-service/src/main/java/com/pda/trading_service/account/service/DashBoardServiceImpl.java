@@ -2,21 +2,19 @@ package com.pda.trading_service.account.service;
 
 
 import com.pda.trading_service.strategy.service.ProfitCalculator;
-import com.pda.common_service.exception.KisException;
 import com.pda.common_service.exception.MemberException;
 import com.pda.common_service.exception.StrategyException;
-import com.pda.common_service.repository.KisTokenReader;
 import com.pda.common_service.response.ResponseMessage;
 import com.pda.common_service.stock.Stock;
 import com.pda.common_service.user.domain.Member;
 import com.pda.common_service.user.repository.MemberRepository;
 import com.pda.trading_service.account.controller.dto.DashBoardResponse.*;
-import com.pda.trading_service.account.controller.dto.KisPsblOrderResponse;
 import com.pda.trading_service.strategy.controller.dto.StrategyResponse.ProfitSeries;
 import com.pda.trading_service.strategy.domain.Strategy;
 import com.pda.trading_service.strategy.domain.StrategyExistedStatus;
 import com.pda.trading_service.execution.domain.TradeExecution;
 import com.pda.trading_service.strategy.repository.jpa.StrategyRepository;
+import com.pda.trading_service.account.domain.Account;
 import com.pda.trading_service.account.repository.TransactionRepository;
 import com.pda.trading_service.account.service.dto.OrderPossibleBalanceResponse;
 import lombok.RequiredArgsConstructor;
@@ -25,8 +23,6 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.reactive.function.client.WebClient;
-import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -43,11 +39,8 @@ public class DashBoardServiceImpl implements DashBoardService {
     private final StrategyRepository strategyRepository;
     private final TransactionRepository transactionRepository;
     private final ProfitCalculator profitCalculator;
-    private final KisTokenReader kisTokenReader;
-    private final WebClient kisWebClient;
+    private final AccountOpeningService accountOpeningService;
 
-    private static final String PSBL_ORDER_PATH = "/uapi/domestic-stock/v1/trading/inquire-psbl-order";
-    private static final String TR_ID_VIRTUAL_PSBL = "VTTC8908R";
 
     @Override
     public GetProfitRate getProfitRate(Long memberId) {
@@ -333,63 +326,16 @@ public class DashBoardServiceImpl implements DashBoardService {
         );
     }
 
+    /** 주문 가능 금액. KIS 조회 대신 자체 계좌(예수금 − 묶인 금액)로 계산한다. 계좌가 없으면 개시한다. */
     @Override
-    @Transactional(readOnly = true)
     public OrderPossibleBalanceResponse getAvailableCash(Long memberId) {
-        String stockCode = "005930"; // 테스트용
-        String orderPrice = "0";     // 테스트용
-
         Member member = memberRepository.findById(memberId)
                 .orElseThrow(() -> new MemberException(ResponseMessage.MEMBER_NOT_FOUND));
-
-        String accessToken = kisTokenReader.getMemberAccessToken(member.getId());
-        String appKey = member.getMemberAppKey();
-        String appSecret = member.getMemberAppSecret();
-        String accountNumber = member.getMemberAccountNumber();
-
-        try {
-            String cano = accountNumber.substring(0, 8);
-            String prdtCd = accountNumber.substring(8);
-
-            log.info("[KIS 매수가능조회 요청] 계좌: {}, 종목: {}, 가격: {}", accountNumber, stockCode, orderPrice);
-
-            KisPsblOrderResponse kisResponse = kisWebClient.get()
-                    .uri(uriBuilder -> uriBuilder
-                            .path(PSBL_ORDER_PATH)
-                            .queryParam("CANO", cano)
-                            .queryParam("ACNT_PRDT_CD", prdtCd)
-                            .queryParam("PDNO", stockCode)
-                            .queryParam("ORD_UNPR", orderPrice)
-                            .queryParam("ORD_DVSN", "00")
-                            .queryParam("CMA_EVLU_AMT_ICLD_YN", "N")
-                            .queryParam("OVRS_ICLD_YN", "N")
-                            .build())
-                    .header("authorization", "Bearer " + accessToken)
-                    .header("appkey", appKey)
-                    .header("appsecret", appSecret)
-                    .header("tr_id", TR_ID_VIRTUAL_PSBL)
-                    .header("custtype", "P")
-                    .retrieve()
-                    .bodyToMono(KisPsblOrderResponse.class)
-                    .doOnSuccess(res -> log.info("[KIS 매수가능조회 성공] 계좌: {}, 응답: {}", accountNumber, res))
-                    .doOnError(WebClientResponseException.class, e ->
-                            log.error("[KIS 매수가능조회 실패] HTTP 오류: {}", e.getResponseBodyAsString()))
-                    .doOnError(e -> log.error("[KIS 매수가능조회 예외 발생] {}", e.getMessage()))
-                    .onErrorResume(e -> {
-                        throw new KisException(ResponseMessage.ORDER_CREATE_FAIL);
-                    })
-                    .block();
-
-            BigDecimal orderPossibleCash = new BigDecimal(kisResponse.output().orderPossibleCash());
-
-            return new OrderPossibleBalanceResponse(
-                    member.getMemberName(),
-                    accountNumber,
-                    orderPossibleCash
-            );
-        } catch (Exception e) {
-            log.error("[KIS 매수가능조회 실패] 계좌: {}, 사유: {}", member.getMemberAccountNumber(), e.getMessage());
-            throw new KisException(ResponseMessage.ORDER_CREATE_FAIL);
-        }
+        Account account = accountOpeningService.openIfAbsent(member);
+        return new OrderPossibleBalanceResponse(
+                member.getMemberName(),
+                member.getMemberAccountNumber(),
+                account.availableCash()
+        );
     }
 }

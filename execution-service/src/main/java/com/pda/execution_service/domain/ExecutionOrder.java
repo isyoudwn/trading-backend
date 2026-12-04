@@ -116,4 +116,8 @@ public class ExecutionOrder extends BaseEntity {
     public void markFilled() {
         status = ExecutionOrderStatus.FILLED;
     }
+
+    public void markExpired() {
+        status = ExecutionOrderStatus.EXPIRED;
+    }
 }

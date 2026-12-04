@@ -1,6 +1,8 @@
 > **참고:** strategy-service는 trading-service로 합쳐졌다(전략·계좌·주문 = trading-service, 포트 8082). 아래의 strategy-service 관련 단계는 더 이상 필요 없고, 전략 기능의 MongoDB·OpenAI 설정은 trading-service에 넣는다.
 
 > **참고:** 체결 처리는 execution-service(포트 8083)로 분리됐다. trading-service와 execution-service는 Kafka 토픽 `trading.order.accepted`, `trading.trade.filled`로 주고받는다(아웃박스 + 인박스, `event_id`로 중복 판별). 두 서비스 모두 `KAFKA_BOOTSTRAP_SERVERS`(기본 `my-cluster-kafka-bootstrap.kafka:9092`)와 공용 DB·Redis 설정이 필요하다. 처리 실패 메시지는 `{토픽}-dlt`로 간다.
+>
+> **자체 계좌계:** 주문가능금액·보유수량은 KIS 조회 API가 아니라 trading-service의 `account`(예수금·묶인 금액), `account_position`(종목별 수량·묶인 수량·평단), `account_ledger`(append-only 원장, `source_key` 유니크) 테이블로 판단한다. 회원의 첫 주문·조회 때 KIS 잔고(D+2 예수금, 보유 종목)를 한 번 읽어 개시 전표로 넣고, 그 뒤로는 KIS 잔고를 읽지 않는다(주문은 계속 KIS 모의투자로 보낸다). 매수 주문은 `주문가 × 수량 × (1 + account.buy-reserve-buffer-rate)`(기본 0.05)만큼 묶는다. 체결계는 접수일이 지난 미체결 주문마다 `trading.order.expired`를 보내고, 주문계는 이를 받아 묶은 돈·주식을 푼다. 새 API: `GET /api/v1/accounts/ledger`, `POST /api/v1/accounts/deposits`.
 
 # Backend Services Deployment Guide
 

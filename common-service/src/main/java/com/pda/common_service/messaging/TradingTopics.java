@@ -12,6 +12,9 @@ public final class TradingTopics {
     /** 체결계 → 주문계: 주문이 체결됐다. */
     public static final String TRADE_FILLED = "trading.trade.filled";
 
+    /** 체결계 → 주문계: 접수일 안에 체결되지 않아 체결 확인을 멈췄다. 주문계는 묶은 돈·주식을 푼다. */
+    public static final String ORDER_EXPIRED = "trading.order.expired";
+
     /** 메시지 헤더 이름. event_id는 재발행해도 바뀌지 않으며 소비 측 중복 판별 키다. */
     public static final String HEADER_EVENT_ID = "event_id";
     public static final String HEADER_EVENT_TYPE = "event_type";

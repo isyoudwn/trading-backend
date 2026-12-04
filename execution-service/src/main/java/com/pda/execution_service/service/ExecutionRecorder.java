@@ -2,6 +2,7 @@ package com.pda.execution_service.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pda.common_service.messaging.OrderExpiredMessage;
 import com.pda.common_service.messaging.TradeFilledMessage;
 import com.pda.common_service.messaging.TradingTopics;
 import com.pda.common_service.outbox.OutboxAfterCommitPublisher;
@@ -30,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class ExecutionRecorder {
 
     static final String EVENT_TYPE_TRADE_FILLED = "TRADE_FILLED";
+    static final String EVENT_TYPE_ORDER_EXPIRED = "ORDER_EXPIRED";
 
     private final ExecutionOrderRepository executionOrderRepository;
     private final TradeExecutionRepository tradeExecutionRepository;
@@ -76,6 +78,23 @@ public class ExecutionRecorder {
                 order.getOrderId(), order.getTradeId(), execution.getQuantity(), execution.getPrice());
     }
 
+    /** 접수일이 지나도록 체결되지 않았다. 확인을 멈추고 주문계가 묶음을 풀 수 있게 ORDER_EXPIRED를 기록한다. */
+    @Transactional
+    public void recordExpired(Long executionOrderId) {
+        ExecutionOrder order = executionOrderRepository.findById(executionOrderId).orElseThrow();
+        if (order.getStatus() != ExecutionOrderStatus.WAITING) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        order.markExpired();
+        OrderExpiredMessage message = new OrderExpiredMessage(order.getOrderId(), order.getTradeId(), now);
+        ExecutionOutboxEvent outbox = outboxEventRepository.save(new ExecutionOutboxEvent(
+                EVENT_TYPE_ORDER_EXPIRED, TradingTopics.ORDER_EXPIRED, String.valueOf(order.getOrderId()),
+                toJson(message), now));
+        executionOutboxAfterCommitPublisher.publishAfterCommit(outbox.toMessage());
+        log.info("[체결계] 미체결 만료. orderId={}, tradeId={}", order.getOrderId(), order.getTradeId());
+    }
+
     @Transactional
     public void recordNotFilled(Long executionOrderId) {
         executionOrderRepository.findById(executionOrderId)
@@ -83,11 +102,11 @@ public class ExecutionRecorder {
                 .ifPresent(order -> order.scheduleNextCheck(LocalDateTime.now(clock)));
     }
 
-    private String toJson(TradeFilledMessage message) {
+    private String toJson(Object message) {
         try {
             return objectMapper.writeValueAsString(message);
         } catch (JsonProcessingException e) {
-            throw new IllegalStateException("TRADE_FILLED 직렬화 실패", e);
+            throw new IllegalStateException("이벤트 직렬화 실패: " + message.getClass().getSimpleName(), e);
         }
     }
 }
