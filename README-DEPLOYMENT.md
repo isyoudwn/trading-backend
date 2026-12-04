@@ -1,3 +1,5 @@
+> **참고:** strategy-service는 trading-service로 합쳐졌다(전략·계좌·주문 = trading-service, 포트 8082). 아래의 strategy-service 관련 단계는 더 이상 필요 없고, 전략 기능의 MongoDB·OpenAI 설정은 trading-service에 넣는다.
+
 # Backend Services Deployment Guide
 
 이 가이드는 멀티모듈 백엔드 서비스들을 Kubernetes 파드로 배포하는 방법을 설명합니다.

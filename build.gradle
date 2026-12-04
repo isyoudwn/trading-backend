@@ -77,36 +77,25 @@ project(":auth-service") {
     }
 }
 
-project(":strategy-service") {
-    dependencies {
-        implementation project(":common-service")
-        implementation 'org.springframework.boot:spring-boot-starter-data-mongodb'
-        implementation 'com.openai:openai-java:4.1.0'
-        
-        // Kubernetes Java Client
-        implementation 'io.kubernetes:client-java:21.0.1'
-        implementation 'io.kubernetes:client-java-extended:21.0.0'
-        
-        // javax.annotation for @PostConstruct
-        implementation 'javax.annotation:javax.annotation-api:1.3.2'
-    }
-}
-
 project(":trading-service") {
     dependencies {
+        implementation project(":common-service")
+
+        // websocket
         implementation 'org.springframework.boot:spring-boot-starter-websocket'
         implementation 'org.springframework:spring-websocket'
         implementation 'org.springframework:spring-messaging'
-        implementation project(":common-service")
-    }
-}
 
-project(":strategy-execution-service") {
-    bootJar {
-        enabled = false
-    }
-    jar {
-        enabled = true
+        // 전략 (구 strategy-service)
+        implementation 'org.springframework.boot:spring-boot-starter-data-mongodb'
+        implementation 'com.openai:openai-java:4.1.0'
+
+        // Kubernetes Java Client
+        implementation 'io.kubernetes:client-java:21.0.1'
+        implementation 'io.kubernetes:client-java-extended:21.0.0'
+
+        // javax.annotation for @PostConstruct
+        implementation 'javax.annotation:javax.annotation-api:1.3.2'
     }
 }
 
