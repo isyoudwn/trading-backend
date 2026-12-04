@@ -5,6 +5,8 @@
 > **자체 계좌계:** 주문가능금액·보유수량은 KIS 조회 API가 아니라 trading-service의 `account`(예수금·묶인 금액), `account_position`(종목별 수량·묶인 수량·평단), `account_ledger`(append-only 원장, `source_key` 유니크) 테이블로 판단한다. 회원의 첫 주문·조회 때 KIS 잔고(D+2 예수금, 보유 종목)를 한 번 읽어 개시 전표로 넣고, 그 뒤로는 KIS 잔고를 읽지 않는다(주문은 계속 KIS 모의투자로 보낸다). 매수 주문은 `주문가 × 수량 × (1 + account.buy-reserve-buffer-rate)`(기본 0.05)만큼 묶는다. 체결계는 접수일이 지난 미체결 주문마다 `trading.order.expired`를 보내고, 주문계는 이를 받아 묶은 돈·주식을 푼다. 새 API: `GET /api/v1/accounts/ledger`, `POST /api/v1/accounts/deposits`.
 >
 > **전략 Pod 주문 토큰:** `POST /api/v1/order`는 전략 Pod 전용이고 `X-Strategy-Token` 헤더가 맞아야 받는다. 토큰은 `HMAC-SHA256(STRATEGY_ORDER_TOKEN_SECRET, 전략 ID)`로, Pod를 띄울 때 `ORDER_TOKEN` 환경변수로 넣는다. trading-service에 `STRATEGY_ORDER_TOKEN_SECRET`(32바이트 이상, 필수)을 Secret으로 넣어야 기동된다. 비밀키를 바꾸면 이미 떠 있는 전략 Pod는 다시 띄워야 한다.
+>
+> **KIS 실시간 체결통보:** execution-service는 체결 대기 주문이 있고 HTS ID(`member.hts_id`, 가입 때 `memberHtsId`로 선택 입력)가 있는 회원마다 KIS WebSocket(`KIS_WS_URL`, 기본 모의 `ws://ops.koreainvestment.com:31000`, TR `H0STCNI9`)으로 체결통보를 구독한다. 통보가 오면 그 주문을 바로 KIS 체결 조회해서 반영하고, 놓친 통보는 기존 폴링이 잡는다. 끄려면 `KIS_FILL_NOTICE_ENABLED=false`. execution-service를 여러 개 띄우면 회원마다 연결이 여러 개 생기므로(반영은 중복되지 않음) 한 개로 운영한다.
 
 # Backend Services Deployment Guide
 

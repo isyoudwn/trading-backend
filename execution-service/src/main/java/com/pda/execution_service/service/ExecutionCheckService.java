@@ -6,6 +6,7 @@ import com.pda.execution_service.domain.ExecutionOrder;
 import com.pda.execution_service.domain.ExecutionOrderStatus;
 import com.pda.execution_service.kis.KisDailyExecutionClient;
 import com.pda.execution_service.kis.KisDailyExecutionClient.KisFill;
+import com.pda.execution_service.kis.notice.KisFillNoticeParser;
 import com.pda.execution_service.repository.ExecutionOrderRepository;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -45,6 +46,21 @@ public class ExecutionCheckService {
             }
         }
         return dueIds.size();
+    }
+
+    /**
+     * 체결통보를 받은 주문을 바로 확인한다. 그 회원의 대기 주문 중 주문번호가 같은 것만 확인하고, 없으면 false.
+     */
+    public boolean checkByNotice(Long memberId, String orderNo) {
+        String target = KisFillNoticeParser.normalizeOrderNo(orderNo);
+        for (Long id : executionOrderRepository.findIdsByMemberIdAndStatus(memberId, ExecutionOrderStatus.WAITING)) {
+            ExecutionOrder order = executionOrderRepository.findById(id).orElse(null);
+            if (order != null && target.equals(KisFillNoticeParser.normalizeOrderNo(order.getTradeId()))) {
+                check(id);
+                return true;
+            }
+        }
+        return false;
     }
 
     void check(Long executionOrderId) {

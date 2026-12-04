@@ -170,6 +170,30 @@ class ExecutionFlowTest {
     }
 
     @Test
+    void 체결통보를_받으면_그_주문을_바로_조회해_반영한다() throws Exception {
+        Member member = memberRepository.save(
+                Member.create("exec-notice-user", "pw", "테스터", "12345678-01", "app-key", "app-secret"));
+        LocalDateTime now = LocalDateTime.now(clock);
+        sendOrderAccepted(UUID.randomUUID().toString(), accepted(401L, "0000000401", member.getId(), now));
+        await().atMost(Duration.ofSeconds(20)).until(() -> executionOrderRepository.existsByOrderId(401L));
+        given(kisDailyExecutionClient.findFullFill(any(), any(), eq("005930"), eq("0000000401")))
+                .willReturn(Optional.of(new KisFill(10, 70100.0)));
+
+        // 다른 회원의 통보나 모르는 주문번호는 무시한다
+        assertThat(executionCheckService.checkByNotice(member.getId() + 1000, "401")).isFalse();
+        assertThat(executionCheckService.checkByNotice(member.getId(), "999999")).isFalse();
+        assertThat(findByOrderId(401L).getStatus()).isEqualTo(ExecutionOrderStatus.WAITING);
+
+        // 통보의 주문번호 자릿수가 달라도 같은 주문으로 본다
+        assertThat(executionCheckService.checkByNotice(member.getId(), "401")).isTrue();
+
+        assertThat(findByOrderId(401L).getStatus()).isEqualTo(ExecutionOrderStatus.FILLED);
+        assertThat(tradeExecutionRepository.existsByStockOrderId(401L)).isTrue();
+        // 이미 반영된 주문에 통보가 또 오면 대기 주문이 아니므로 아무것도 하지 않는다
+        assertThat(executionCheckService.checkByNotice(member.getId(), "401")).isFalse();
+    }
+
+    @Test
     void 릴레이가_PENDING_아웃박스를_다시_발행한다() {
         ExecutionOutboxEvent outbox = outboxEventRepository.save(new ExecutionOutboxEvent(
                 "TRADE_FILLED", TradingTopics.TRADE_FILLED, "999", "{\"orderId\":999}", LocalDateTime.now(clock)));

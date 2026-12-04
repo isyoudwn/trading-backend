@@ -50,6 +50,7 @@ public class AuthServiceImpl implements AuthService {
 
         Member member = Member.create(signUpRequest.memberId(), hashedPw, signUpRequest.memberName(),
                 signUpRequest.memberAccountNumber(), signUpRequest.memberAppKey(), signUpRequest.memberAppSecret());
+        member.updateHtsId(signUpRequest.memberHtsId());
 
         memberRepository.save(member);
     }

@@ -42,6 +42,10 @@ public class Member extends BaseEntity {
     @Column(columnDefinition = "TEXT")
     private String memberAppSecret;
 
+    /** KIS HTS ID. 실시간 체결통보(H0STCNI9) 구독 키. 없으면 체결은 폴링으로만 확인한다. */
+    @Column(name = "hts_id", length = 20)
+    private String htsId;
+
     public static Member create(String memberId, String memberPassword, String memberName,
                                 String memberAccountNumber, String memberAppKey, String memberAppSecret) {
         return Member.builder()
@@ -52,6 +56,10 @@ public class Member extends BaseEntity {
                 .memberAppKey(memberAppKey)
                 .memberAppSecret(memberAppSecret)
                 .build();
+    }
+
+    public void updateHtsId(String htsId) {
+        this.htsId = htsId == null || htsId.isBlank() ? null : htsId.trim();
     }
 
     public MemberDto toDto() {
