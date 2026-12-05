@@ -4,12 +4,19 @@ import com.pda.common_service.exception.OrderException;
 import com.pda.common_service.messaging.TradeFilledMessage;
 import com.pda.common_service.response.ResponseMessage;
 import com.pda.trading_service.account.domain.Account;
-import com.pda.trading_service.account.domain.AccountLedger;
 import com.pda.trading_service.account.domain.AccountPosition;
-import com.pda.trading_service.account.domain.LedgerEntryType;
-import com.pda.trading_service.account.repository.AccountLedgerRepository;
+import com.pda.trading_service.account.domain.AccountPosting;
+import com.pda.trading_service.account.domain.CashBalanceChange;
+import com.pda.trading_service.account.domain.CashBucket;
+import com.pda.trading_service.account.domain.PositionBucket;
+import com.pda.trading_service.account.domain.PostingType;
+import com.pda.trading_service.account.domain.StockPositionChange;
 import com.pda.trading_service.account.repository.AccountPositionRepository;
+import com.pda.trading_service.account.repository.AccountPostingRepository;
 import com.pda.trading_service.account.repository.AccountRepository;
+import com.pda.trading_service.account.repository.CashBalanceChangeRepository;
+import com.pda.trading_service.account.repository.StockPositionChangeRepository;
+import com.pda.trading_service.account.service.dto.PostingDetail;
 import com.pda.trading_service.account.service.kis.dto.KisBalanceResponse;
 import com.pda.trading_service.order.domain.StockOrder;
 import com.pda.trading_service.order.domain.TradeSide;
@@ -18,7 +25,9 @@ import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
@@ -28,29 +37,36 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 자체 계좌계. 모든 잔고 변경은 계좌 행을 비관적 락으로 잡고, 원장 한 줄과 함께 한 트랜잭션으로 한다.
+ * 자체 계좌계. 모든 잔고 변경은 계좌 행을 비관적 락으로 잡고, 전표 한 건과 그 아래 분개 라인을 한 트랜잭션으로 남긴다.
+ *
+ * <p>분개 라인은 바뀐 잔고 항목(예수금, 묶인 금액, 보유 수량, 묶인 수량)마다 한 줄씩 변경 전·변화량·변경 후를 기록한다.
  */
 @Slf4j
 @Service
 public class AccountService {
 
-    private static final List<LedgerEntryType> FILL_TYPES =
-            List.of(LedgerEntryType.BUY_FILL, LedgerEntryType.SELL_FILL);
+    private static final List<PostingType> FILL_TYPES = List.of(PostingType.BUY_FILL, PostingType.SELL_FILL);
 
     private final AccountRepository accountRepository;
     private final AccountPositionRepository positionRepository;
-    private final AccountLedgerRepository ledgerRepository;
+    private final AccountPostingRepository postingRepository;
+    private final CashBalanceChangeRepository cashChangeRepository;
+    private final StockPositionChangeRepository positionChangeRepository;
     private final Clock clock;
     private final BigDecimal buyReserveBufferRate;
 
     public AccountService(AccountRepository accountRepository,
                           AccountPositionRepository positionRepository,
-                          AccountLedgerRepository ledgerRepository,
+                          AccountPostingRepository postingRepository,
+                          CashBalanceChangeRepository cashChangeRepository,
+                          StockPositionChangeRepository positionChangeRepository,
                           Clock clock,
                           @Value("${account.buy-reserve-buffer-rate:0.05}") BigDecimal buyReserveBufferRate) {
         this.accountRepository = accountRepository;
         this.positionRepository = positionRepository;
-        this.ledgerRepository = ledgerRepository;
+        this.postingRepository = postingRepository;
+        this.cashChangeRepository = cashChangeRepository;
+        this.positionChangeRepository = positionChangeRepository;
         this.clock = clock;
         this.buyReserveBufferRate = buyReserveBufferRate;
     }
@@ -61,16 +77,15 @@ public class AccountService {
     @Transactional
     public Account open(Long memberId, String accountNumber, KisBalanceResponse kisBalance) {
         Account account = accountRepository.save(Account.open(memberId, accountNumber));
-        LocalDateTime now = now();
 
         BigDecimal openingCash = openingCash(kisBalance);
+        CashSnapshot cashBefore = CashSnapshot.of(account);
         if (openingCash.signum() > 0) {
             account.deposit(openingCash);
         }
-        ledgerRepository.save(entry(account, LedgerEntryType.OPENING_CASH, "OPENING:" + account.getId() + ":CASH", now)
-                .cashDelta(openingCash)
-                .memo("KIS D+2 예수금으로 개시")
-                .build());
+        AccountPosting cashPosting = post(account, PostingType.OPENING_CASH, "OPENING:" + account.getId() + ":CASH",
+                null, null, "KIS D+2 예수금으로 개시");
+        recordCash(cashPosting, cashBefore, account);
 
         if (kisBalance != null && kisBalance.balances() != null) {
             for (KisBalanceResponse.BalanceItem item : kisBalance.balances()) {
@@ -79,14 +94,12 @@ public class AccountService {
                     continue;
                 }
                 AccountPosition position = positionRepository.save(AccountPosition.empty(account.getId(), item.productCode()));
+                PositionSnapshot positionBefore = PositionSnapshot.of(position);
                 position.add(qty, parseDecimal(item.purchaseAvgPrice()));
-                ledgerRepository.save(entry(account, LedgerEntryType.OPENING_POSITION,
-                        "OPENING:" + account.getId() + ":" + item.productCode(), now)
-                        .stockCode(item.productCode())
-                        .quantityDelta(qty)
-                        .quantityAfter(position.getQuantity())
-                        .memo("KIS 보유 종목으로 개시")
-                        .build());
+                AccountPosting posting = post(account, PostingType.OPENING_POSITION,
+                        "OPENING:" + account.getId() + ":" + item.productCode(), null, item.productCode(),
+                        "KIS 보유 종목으로 개시");
+                recordPosition(posting, positionBefore, position);
             }
         }
         log.info("[계좌] 개시. memberId={}, accountId={}, cash={}", memberId, account.getId(), account.getCashBalance());
@@ -98,13 +111,12 @@ public class AccountService {
     public Account deposit(Long memberId, BigDecimal amount, String idempotencyKey) {
         Account account = lockByMember(memberId);
         String sourceKey = "DEPOSIT:" + account.getId() + ":" + idempotencyKey;
-        if (ledgerRepository.existsBySourceKey(sourceKey)) {
+        if (postingRepository.existsBySourceKey(sourceKey)) {
             return account;
         }
+        CashSnapshot before = CashSnapshot.of(account);
         account.deposit(amount);
-        ledgerRepository.save(entry(account, LedgerEntryType.DEPOSIT, sourceKey, now())
-                .cashDelta(amount)
-                .build());
+        recordCash(post(account, PostingType.DEPOSIT, sourceKey, null, null, null), before, account);
         return account;
     }
 
@@ -115,67 +127,55 @@ public class AccountService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void reserveForOrder(Long memberId, StockOrder order, String stockCode) {
         Account account = lockByMember(memberId);
-        String sourceKey = AccountLedger.orderReserveKey(order.getId());
+        String sourceKey = AccountPosting.orderReserveKey(order.getId());
 
         if (order.getTradeSide() == TradeSide.BUY) {
             BigDecimal amount = buyReserveAmount(order);
+            CashSnapshot before = CashSnapshot.of(account);
             account.reserveCash(amount);
-            ledgerRepository.save(entry(account, LedgerEntryType.BUY_RESERVE, sourceKey, now())
-                    .orderId(order.getId())
-                    .stockCode(stockCode)
-                    .reservedCashDelta(amount)
-                    .build());
+            recordCash(post(account, PostingType.BUY_RESERVE, sourceKey, order.getId(), stockCode, null),
+                    before, account);
             return;
         }
 
         AccountPosition position = positionRepository.findByAccountIdAndStockCode(account.getId(), stockCode)
                 .orElseThrow(() -> new OrderException(ResponseMessage.STOCK_QUANTITY_DEFICIENT));
+        PositionSnapshot before = PositionSnapshot.of(position);
         position.reserve(order.getOrderQuantity());
-        ledgerRepository.save(entry(account, LedgerEntryType.SELL_RESERVE, sourceKey, now())
-                .orderId(order.getId())
-                .stockCode(stockCode)
-                .reservedQuantityDelta(order.getOrderQuantity())
-                .quantityAfter(position.getQuantity())
-                .build());
+        recordPosition(post(account, PostingType.SELL_RESERVE, sourceKey, order.getId(), stockCode, null),
+                before, position);
     }
 
     /** 주문 실패·만료 때 묶어 둔 것을 푼다. 묶은 적이 없거나 이미 풀었거나 체결됐으면 아무것도 하지 않는다. */
     @Transactional
     public void releaseForOrder(Long orderId, String reason) {
-        Optional<AccountLedger> reserve = ledgerRepository.findBySourceKey(AccountLedger.orderReserveKey(orderId));
+        Optional<AccountPosting> reserve = postingRepository.findBySourceKey(AccountPosting.orderReserveKey(orderId));
         if (reserve.isEmpty()) {
             log.info("[계좌] 묶은 내역이 없는 주문 → 해제 생략. orderId={}", orderId);
             return;
         }
-        String releaseKey = AccountLedger.orderReleaseKey(orderId);
-        if (ledgerRepository.existsBySourceKey(releaseKey) || isFilled(orderId)) {
+        String releaseKey = AccountPosting.orderReleaseKey(orderId);
+        if (postingRepository.existsBySourceKey(releaseKey) || isFilled(orderId)) {
             return;
         }
-        AccountLedger reserved = reserve.get();
+        AccountPosting reserved = reserve.get();
         Account account = lockById(reserved.getAccountId());
 
-        if (reserved.getEntryType() == LedgerEntryType.BUY_RESERVE) {
-            account.releaseCash(reserved.getReservedCashDelta());
-            ledgerRepository.save(entry(account, LedgerEntryType.BUY_RELEASE, releaseKey, now())
-                    .orderId(orderId)
-                    .stockCode(reserved.getStockCode())
-                    .reservedCashDelta(reserved.getReservedCashDelta().negate())
-                    .memo(reason)
-                    .build());
+        if (reserved.getPostingType() == PostingType.BUY_RESERVE) {
+            CashSnapshot before = CashSnapshot.of(account);
+            account.releaseCash(reservedCash(reserved));
+            recordCash(post(account, PostingType.BUY_RELEASE, releaseKey, orderId, reserved.getStockCode(), reason),
+                    before, account);
             return;
         }
 
         AccountPosition position = positionRepository
                 .findByAccountIdAndStockCode(account.getId(), reserved.getStockCode())
                 .orElseThrow();
-        position.release(reserved.getReservedQuantityDelta());
-        ledgerRepository.save(entry(account, LedgerEntryType.SELL_RELEASE, releaseKey, now())
-                .orderId(orderId)
-                .stockCode(reserved.getStockCode())
-                .reservedQuantityDelta(-reserved.getReservedQuantityDelta())
-                .quantityAfter(position.getQuantity())
-                .memo(reason)
-                .build());
+        PositionSnapshot before = PositionSnapshot.of(position);
+        position.release(reservedQuantity(reserved));
+        recordPosition(post(account, PostingType.SELL_RELEASE, releaseKey, orderId, reserved.getStockCode(), reason),
+                before, position);
     }
 
     /**
@@ -184,21 +184,21 @@ public class AccountService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void applyFill(String eventId, TradeFilledMessage message) {
-        String sourceKey = AccountLedger.eventKey(eventId);
-        if (ledgerRepository.existsBySourceKey(sourceKey)) {
+        String sourceKey = AccountPosting.eventKey(eventId);
+        if (postingRepository.existsBySourceKey(sourceKey)) {
             return;
         }
-        Optional<AccountLedger> reserve = ledgerRepository.findBySourceKey(AccountLedger.orderReserveKey(message.orderId()));
+        Optional<AccountPosting> reserve = postingRepository.findBySourceKey(AccountPosting.orderReserveKey(message.orderId()));
         if (reserve.isEmpty()) {
             log.warn("[계좌] 묶은 내역이 없는 주문의 체결 → 잔고 반영 생략(계좌계 도입 전 주문). orderId={}", message.orderId());
             return;
         }
-        boolean released = ledgerRepository.existsBySourceKey(AccountLedger.orderReleaseKey(message.orderId()));
+        boolean released = postingRepository.existsBySourceKey(AccountPosting.orderReleaseKey(message.orderId()));
         if (released) {
             // 실패·만료로 이미 풀었는데 체결이 왔다. 묶음 해제 없이 체결만 반영한다.
             log.warn("[계좌] 해제된 주문에 체결 도착. orderId={}", message.orderId());
         }
-        AccountLedger reserved = reserve.get();
+        AccountPosting reserved = reserve.get();
         Account account = lockById(reserved.getAccountId());
 
         long qty = message.filledQuantity();
@@ -207,9 +207,12 @@ public class AccountService {
         AccountPosition position = positionRepository
                 .findByAccountIdAndStockCode(account.getId(), message.stockCode())
                 .orElseGet(() -> positionRepository.save(AccountPosition.empty(account.getId(), message.stockCode())));
+        CashSnapshot cashBefore = CashSnapshot.of(account);
+        PositionSnapshot positionBefore = PositionSnapshot.of(position);
 
+        PostingType type;
         if (TradeSide.BUY.name().equals(message.tradeSide())) {
-            BigDecimal reservedAmount = released ? BigDecimal.ZERO : reserved.getReservedCashDelta();
+            BigDecimal reservedAmount = released ? BigDecimal.ZERO : reservedCash(reserved);
             boolean negative = account.settleBuy(reservedAmount, amount);
             position.add(qty, price);
             if (amount.compareTo(reservedAmount) > 0 && !released) {
@@ -219,33 +222,32 @@ public class AccountService {
             if (negative) {
                 log.error("[계좌] 매수 체결 후 예수금이 음수(미수). accountId={}, cash={}", account.getId(), account.getCashBalance());
             }
-            ledgerRepository.save(entry(account, LedgerEntryType.BUY_FILL, sourceKey, now())
-                    .orderId(message.orderId())
-                    .stockCode(message.stockCode())
-                    .cashDelta(amount.negate())
-                    .reservedCashDelta(reservedAmount.negate())
-                    .quantityDelta(qty)
-                    .quantityAfter(position.getQuantity())
-                    .build());
-            return;
+            type = PostingType.BUY_FILL;
+        } else {
+            long reservedQty = released ? 0 : reservedQuantity(reserved);
+            position.settleSell(reservedQty, qty);
+            account.settleSell(amount);
+            type = PostingType.SELL_FILL;
         }
 
-        long reservedQty = released ? 0 : reserved.getReservedQuantityDelta();
-        position.settleSell(reservedQty, qty);
-        account.settleSell(amount);
-        ledgerRepository.save(entry(account, LedgerEntryType.SELL_FILL, sourceKey, now())
-                .orderId(message.orderId())
-                .stockCode(message.stockCode())
-                .cashDelta(amount)
-                .quantityDelta(-qty)
-                .reservedQuantityDelta(-reservedQty)
-                .quantityAfter(position.getQuantity())
-                .build());
+        AccountPosting posting = post(account, type, sourceKey, message.orderId(), message.stockCode(), null);
+        recordCash(posting, cashBefore, account);
+        recordPosition(posting, positionBefore, position);
     }
 
+    /** 전표를 최신순으로 페이지 조회하고, 각 전표의 분개 라인을 함께 붙인다. */
     @Transactional(readOnly = true)
-    public Page<AccountLedger> getLedger(Long accountId, Pageable pageable) {
-        return ledgerRepository.findAllByAccountIdOrderByIdDesc(accountId, pageable);
+    public Page<PostingDetail> getLedger(Long accountId, Pageable pageable) {
+        Page<AccountPosting> postings = postingRepository.findAllByAccountIdOrderByIdDesc(accountId, pageable);
+        List<Long> ids = postings.getContent().stream().map(AccountPosting::getId).toList();
+        Map<Long, List<CashBalanceChange>> cash = cashChangeRepository.findAllByPostingIdInOrderByIdAsc(ids).stream()
+                .collect(Collectors.groupingBy(c -> c.getPosting().getId()));
+        Map<Long, List<StockPositionChange>> positions = positionChangeRepository.findAllByPostingIdInOrderByIdAsc(ids)
+                .stream()
+                .collect(Collectors.groupingBy(c -> c.getPosting().getId()));
+        return postings.map(p -> new PostingDetail(p,
+                cash.getOrDefault(p.getId(), List.of()),
+                positions.getOrDefault(p.getId(), List.of())));
     }
 
     BigDecimal buyReserveAmount(StockOrder order) {
@@ -258,9 +260,24 @@ public class AccountService {
                 .setScale(4, RoundingMode.HALF_UP);
     }
 
+    /** 매수 예약 전표가 묶은 금액 */
+    private BigDecimal reservedCash(AccountPosting reserve) {
+        return cashChangeRepository.findByPostingAndCashBucket(reserve, CashBucket.RESERVED_CASH)
+                .map(CashBalanceChange::getDeltaAmount)
+                .orElse(BigDecimal.ZERO);
+    }
+
+    /** 매도 예약 전표가 묶은 수량 */
+    private long reservedQuantity(AccountPosting reserve) {
+        return positionChangeRepository
+                .findByPostingAndStockCodeAndPositionBucket(reserve, reserve.getStockCode(), PositionBucket.RESERVED_QUANTITY)
+                .map(StockPositionChange::getDeltaQuantity)
+                .orElse(0L);
+    }
+
     private boolean isFilled(Long orderId) {
         // 체결 전표는 이벤트 키로 저장되므로 주문 id와 유형으로 찾는다
-        return ledgerRepository.existsByOrderIdAndEntryTypeIn(orderId, FILL_TYPES);
+        return postingRepository.existsByOrderIdAndPostingTypeIn(orderId, FILL_TYPES);
     }
 
     private Account lockByMember(Long memberId) {
@@ -273,16 +290,38 @@ public class AccountService {
                 .orElseThrow(() -> new OrderException(ResponseMessage.ACCOUNT_NOT_FOUND));
     }
 
-    /** 반영 후 잔고 스냅샷을 채운 원장 빌더. 잔고를 바꾼 뒤에 호출한다. */
-    private static AccountLedger.AccountLedgerBuilder entry(Account account, LedgerEntryType type, String sourceKey,
-                                                            LocalDateTime now) {
-        return AccountLedger.builder()
-                .accountId(account.getId())
-                .entryType(type)
-                .sourceKey(sourceKey)
-                .cashBalanceAfter(account.getCashBalance())
-                .reservedCashAfter(account.getReservedCash())
-                .createdAt(now);
+    private AccountPosting post(Account account, PostingType type, String sourceKey, Long orderId, String stockCode,
+                                String memo) {
+        return postingRepository.save(AccountPosting.create(account.getId(), type, sourceKey, orderId, stockCode, memo,
+                now()));
+    }
+
+    /** 바뀐 현금 항목마다 분개 라인을 남긴다. 잔고를 바꾼 뒤에 호출한다. */
+    private void recordCash(AccountPosting posting, CashSnapshot before, Account after) {
+        recordCashLine(posting, CashBucket.CASH_BALANCE, before.cashBalance(), after.getCashBalance());
+        recordCashLine(posting, CashBucket.RESERVED_CASH, before.reservedCash(), after.getReservedCash());
+    }
+
+    private void recordCashLine(AccountPosting posting, CashBucket bucket, BigDecimal before, BigDecimal after) {
+        if (before.compareTo(after) != 0) {
+            cashChangeRepository.save(CashBalanceChange.create(posting, bucket, before, after));
+        }
+    }
+
+    /** 바뀐 종목 수량 항목마다 분개 라인을 남긴다. 잔고를 바꾼 뒤에 호출한다. */
+    private void recordPosition(AccountPosting posting, PositionSnapshot before, AccountPosition after) {
+        recordPositionLine(posting, after, PositionBucket.HOLDING_QUANTITY, before.quantity(), after.getQuantity(),
+                before.avgBuyPrice());
+        recordPositionLine(posting, after, PositionBucket.RESERVED_QUANTITY, before.reservedQuantity(),
+                after.getReservedQuantity(), before.avgBuyPrice());
+    }
+
+    private void recordPositionLine(AccountPosting posting, AccountPosition position, PositionBucket bucket,
+                                    long before, long after, BigDecimal avgBefore) {
+        if (before != after) {
+            positionChangeRepository.save(StockPositionChange.create(posting, position.getStockCode(), bucket,
+                    before, after, avgBefore, position.getAvgBuyPrice()));
+        }
     }
 
     private LocalDateTime now() {
@@ -310,6 +349,21 @@ public class AccountService {
             return value == null || value.isBlank() ? BigDecimal.ZERO : new BigDecimal(value.trim());
         } catch (NumberFormatException e) {
             return BigDecimal.ZERO;
+        }
+    }
+
+    /** 잔고를 바꾸기 전 현금 항목 */
+    private record CashSnapshot(BigDecimal cashBalance, BigDecimal reservedCash) {
+        static CashSnapshot of(Account account) {
+            return new CashSnapshot(account.getCashBalance(), account.getReservedCash());
+        }
+    }
+
+    /** 잔고를 바꾸기 전 종목 수량 항목 */
+    private record PositionSnapshot(long quantity, long reservedQuantity, BigDecimal avgBuyPrice) {
+        static PositionSnapshot of(AccountPosition position) {
+            return new PositionSnapshot(position.getQuantity(), position.getReservedQuantity(),
+                    position.getAvgBuyPrice());
         }
     }
 }

@@ -17,8 +17,13 @@ import com.pda.common_service.user.domain.Member;
 import com.pda.common_service.user.repository.MemberRepository;
 import com.pda.trading_service.account.domain.Account;
 import com.pda.trading_service.account.domain.AccountPosition;
-import com.pda.trading_service.account.domain.LedgerEntryType;
-import com.pda.trading_service.account.repository.AccountLedgerRepository;
+import com.pda.trading_service.account.domain.CashBucket;
+import com.pda.trading_service.account.domain.PositionBucket;
+import com.pda.trading_service.account.domain.PostingType;
+import com.pda.trading_service.account.repository.AccountPostingRepository;
+import com.pda.trading_service.account.repository.CashBalanceChangeRepository;
+import com.pda.trading_service.account.repository.StockPositionChangeRepository;
+import com.pda.trading_service.account.service.dto.PostingDetail;
 import com.pda.trading_service.account.repository.AccountPositionRepository;
 import com.pda.trading_service.account.repository.AccountRepository;
 import com.pda.trading_service.account.service.AccountOpeningService;
@@ -51,6 +56,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.springframework.test.context.ActiveProfiles;
@@ -59,7 +65,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.util.ReflectionUtils;
 
 /**
- * 자체 계좌계: 주문 때 묶기 → 체결·실패·만료 때 반영/해제, 원장 합계 = 잔고.
+ * 자체 계좌계: 주문 때 묶기 → 체결·실패·만료 때 반영/해제, 분개 라인 변화량 합계 = 잔고.
  * KIS는 개시 잔고 조회와 주문 접수만 목으로 대신한다.
  */
 @SpringBootTest
@@ -78,7 +84,9 @@ class AccountLedgerTest {
     @Autowired StockOrderRepository stockOrderRepository;
     @Autowired AccountRepository accountRepository;
     @Autowired AccountPositionRepository positionRepository;
-    @Autowired AccountLedgerRepository ledgerRepository;
+    @Autowired AccountPostingRepository postingRepository;
+    @Autowired CashBalanceChangeRepository cashChangeRepository;
+    @Autowired StockPositionChangeRepository positionChangeRepository;
     @Autowired AccountOpeningService accountOpeningService;
     @Autowired AccountService accountService;
     @Autowired OrderService orderService;
@@ -143,6 +151,23 @@ class AccountLedgerTest {
         assertThat(position.getQuantity()).isEqualTo(30);
         // (20 × 60000 + 10 × 69000) / 30 = 63000
         assertThat(position.getAvgBuyPrice()).isEqualByComparingTo("63000");
+
+        // 체결 전표 한 건 아래에 예수금·묶인 금액·보유 수량 라인이 하나씩 붙는다
+        PostingDetail fill = accountService.getLedger(account.getId(), PageRequest.of(0, 1)).getContent().get(0);
+        assertThat(fill.posting().getPostingType()).isEqualTo(PostingType.BUY_FILL);
+        assertThat(fill.cashChanges()).extracting(c -> c.getCashBucket())
+                .containsExactly(CashBucket.CASH_BALANCE, CashBucket.RESERVED_CASH);
+        assertThat(fill.cashChanges().get(0).getAmountBefore()).isEqualByComparingTo("1000000");
+        assertThat(fill.cashChanges().get(0).getDeltaAmount()).isEqualByComparingTo("-690000");
+        assertThat(fill.cashChanges().get(0).getAmountAfter()).isEqualByComparingTo("310000");
+        assertThat(fill.cashChanges().get(1).getDeltaAmount()).isEqualByComparingTo("-735000");
+        assertThat(fill.positionChanges()).singleElement().satisfies(c -> {
+            assertThat(c.getPositionBucket()).isEqualTo(PositionBucket.HOLDING_QUANTITY);
+            assertThat(c.getQuantityBefore()).isEqualTo(20);
+            assertThat(c.getDeltaQuantity()).isEqualTo(10);
+            assertThat(c.getQuantityAfter()).isEqualTo(30);
+            assertThat(c.getAvgBuyPriceAfter()).isEqualByComparingTo("63000");
+        });
         assertReconciled(account.getId());
     }
 
@@ -181,7 +206,7 @@ class AccountLedgerTest {
         orderService.createOrder(new OrderCreateReqDto(strategy.getId(), 1, new BigDecimal("70000"), null, "BUY"));
 
         assertThat(account().getReservedCash()).isEqualByComparingTo("73500");
-        assertThat(ledgerRepository.findBySourceKey("ORDER:" + lastOrderId() + ":RESERVE").orElseThrow().getStockCode())
+        assertThat(postingRepository.findBySourceKey("ORDER:" + lastOrderId() + ":RESERVE").orElseThrow().getStockCode())
                 .isEqualTo(CODE);
     }
 
@@ -223,7 +248,7 @@ class AccountLedgerTest {
 
         assertThat(stockOrderRepository.findById(orderId).orElseThrow().getOrderStatus()).isEqualTo(OrderStatus.FAIL);
         assertThat(account().getReservedCash()).isEqualByComparingTo("0");
-        assertThat(ledgerRepository.existsByOrderIdAndEntryTypeIn(orderId, List.of(LedgerEntryType.BUY_RELEASE))).isTrue();
+        assertThat(postingRepository.existsByOrderIdAndPostingTypeIn(orderId, List.of(PostingType.BUY_RELEASE))).isTrue();
         // 해제를 다시 불러도 한 번만
         accountService.releaseForOrder(orderId, "중복 호출");
         assertThat(account().getReservedCash()).isEqualByComparingTo("0");
@@ -300,14 +325,18 @@ class AccountLedgerTest {
         assertReconciled(account.getId());
     }
 
-    /** 원장 변화량 합계가 잔고와 같아야 한다. */
+    /** 항목별 분개 라인 변화량 합계가 잔고와 같아야 한다. */
     private void assertReconciled(Long accountId) {
         Account account = accountRepository.findById(accountId).orElseThrow();
-        assertThat(ledgerRepository.sumCashDelta(accountId)).isEqualByComparingTo(account.getCashBalance());
-        assertThat(ledgerRepository.sumReservedCashDelta(accountId)).isEqualByComparingTo(account.getReservedCash());
+        assertThat(cashChangeRepository.sumDelta(accountId, CashBucket.CASH_BALANCE))
+                .isEqualByComparingTo(account.getCashBalance());
+        assertThat(cashChangeRepository.sumDelta(accountId, CashBucket.RESERVED_CASH))
+                .isEqualByComparingTo(account.getReservedCash());
         AccountPosition position = positionRepository.findByAccountIdAndStockCode(accountId, CODE).orElseThrow();
-        assertThat(ledgerRepository.sumQuantityDelta(accountId, CODE)).isEqualTo(position.getQuantity());
-        assertThat(ledgerRepository.sumReservedQuantityDelta(accountId, CODE)).isEqualTo(position.getReservedQuantity());
+        assertThat(positionChangeRepository.sumDelta(accountId, CODE, PositionBucket.HOLDING_QUANTITY))
+                .isEqualTo(position.getQuantity());
+        assertThat(positionChangeRepository.sumDelta(accountId, CODE, PositionBucket.RESERVED_QUANTITY))
+                .isEqualTo(position.getReservedQuantity());
     }
 
     private Account account() {

@@ -17,7 +17,7 @@ import lombok.NoArgsConstructor;
 
 /**
  * 자체 계좌 (회원당 1개). KIS 잔고 조회 대신 이 잔고로 주문 가능 여부를 판단한다.
- * 잔고가 바뀔 때마다 {@link AccountLedger}에 한 줄을 남긴다. 변경은 {@code AccountService}가 계좌 행을 잠근 상태에서만 한다.
+ * 잔고가 바뀔 때마다 전표({@link AccountPosting})와 바뀐 항목별 분개 라인을 남긴다. 변경은 {@code AccountService}가 계좌 행을 잠근 상태에서만 한다.
  *
  * <p>T+2 결제 구분은 아직 없다. 체결 즉시 예수금에 반영하며, 개시 잔고는 KIS D+2 예수금으로 넣는다.
  */
