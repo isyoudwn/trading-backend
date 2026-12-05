@@ -6,7 +6,7 @@
 >
 > **전략 Pod 주문 토큰:** `POST /api/v1/order`는 전략 Pod 전용이고 `X-Strategy-Token` 헤더가 맞아야 받는다. 토큰은 `HMAC-SHA256(STRATEGY_ORDER_TOKEN_SECRET, 전략 ID)`로, Pod를 띄울 때 `ORDER_TOKEN` 환경변수로 넣는다. trading-service에 `STRATEGY_ORDER_TOKEN_SECRET`(32바이트 이상, 필수)을 Secret으로 넣어야 기동된다. 비밀키를 바꾸면 이미 떠 있는 전략 Pod는 다시 띄워야 한다.
 >
-> **KIS 실시간 체결통보:** execution-service는 체결 대기 주문이 있고 HTS ID(`member.hts_id`, 가입 때 `memberHtsId`로 선택 입력)가 있는 회원마다 KIS WebSocket(`KIS_WS_URL`, 기본 모의 `ws://ops.koreainvestment.com:31000`, TR `H0STCNI9`)으로 체결통보를 구독한다. 통보가 오면 그 주문을 바로 KIS 체결 조회해서 반영하고, 놓친 통보는 기존 폴링이 잡는다. 끄려면 `KIS_FILL_NOTICE_ENABLED=false`. execution-service를 여러 개 띄우면 회원마다 연결이 여러 개 생기므로(반영은 중복되지 않음) 한 개로 운영한다.
+> **가상 체결:** 주문은 한국투자증권에 내지 않는다. trading-service가 잔고를 묶고 `ORDER_ACCEPTED`로 넘기면, execution-service가 장중(09:00~15:40) 5초마다 대기 주문을 그 종목의 최신 1분봉 종가(Redis `C:{종목}:1m`, market-service가 기록)로 전량 체결해 `TRADE_FILLED`를 발행한다. 물량은 보지 않는다. 오늘 시세가 없으면 기다리고, 접수일이 지나면 `ORDER_EXPIRED`로 묶음을 푼다. execution-service도 market-service와 같은 Redis를 바라봐야 한다.
 
 # Backend Services Deployment Guide
 

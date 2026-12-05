@@ -23,8 +23,6 @@ import com.pda.trading_service.order.domain.TradeSide;
 import com.pda.trading_service.order.messaging.OrderInboxEventRepository;
 import com.pda.trading_service.order.repository.StockOrderRepository;
 import com.pda.trading_service.order.service.OrderService;
-import com.pda.trading_service.order.service.kis.KisOrderService;
-import com.pda.trading_service.order.service.kis.dto.KisOrderResponse;
 import com.pda.trading_service.strategy.domain.Strategy;
 import com.pda.trading_service.strategy.repository.jpa.StrategyRepository;
 import java.math.BigDecimal;
@@ -54,7 +52,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.util.ReflectionUtils;
 
 /**
- * 주문계 메시징: 주문 접수 → ORDER_ACCEPTED 아웃박스 발행, TRADE_FILLED 소비 → 주문 FILLED (중복은 한 번만).
+ * 주문계 메시징: 주문 접수 → (KIS 없이) ORDER_ACCEPTED 아웃박스 발행, TRADE_FILLED 소비 → 주문 FILLED (중복은 한 번만).
  */
 @SpringBootTest(properties = "spring.kafka.listener.auto-startup=true")
 @ActiveProfiles("test")
@@ -73,7 +71,6 @@ class OrderMessagingTest {
     @Autowired OrderInboxEventRepository orderInboxEventRepository;
     @Autowired OrderService orderService;
 
-    @MockitoBean KisOrderService kisOrderService;
     @MockitoBean KisBalanceService kisBalanceService;
 
     Member member;
@@ -88,16 +85,19 @@ class OrderMessagingTest {
     }
 
     @Test
-    void 주문이_KIS에_접수되면_ORDER_ACCEPTED를_발행한다() throws Exception {
+    void 주문을_접수하면_KIS를_거치지_않고_ORDER_ACCEPTED를_발행한다() throws Exception {
         // 계좌 개시 때 한 번만 KIS 잔고를 읽는다
         given(kisBalanceService.getBalanceSync(any())).willReturn(new KisBalanceResponse(List.of(),
                 List.of(new KisBalanceResponse.Summary("10000000", "10000000", "10000000"))));
-        given(kisOrderService.orderBuy(any())).willReturn(kisSuccess("0000777777"));
 
         orderService.createOrder(
                 new OrderCreateReqDto(strategy.getId(), 3, new BigDecimal("70000"), "005930", "BUY"));
 
-        StockOrder order = stockOrderRepository.findByTradeId("0000777777").orElseThrow();
+        StockOrder order = stockOrderRepository.findAll().stream()
+                .filter(o -> o.getStrategyId().equals(strategy.getId()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(order.getTradeId()).isEqualTo("ORD-" + order.getId());
         assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.CREATED);
 
         String eventId = jdbcTemplate.queryForObject(
@@ -117,7 +117,7 @@ class OrderMessagingTest {
             assertThat(new String(record.headers().lastHeader(TradingTopics.HEADER_EVENT_ID).value(), StandardCharsets.UTF_8))
                     .isEqualTo(eventId);
             OrderAcceptedMessage message = objectMapper.readValue(record.value(), OrderAcceptedMessage.class);
-            assertThat(message.tradeId()).isEqualTo("0000777777");
+            assertThat(message.tradeId()).isEqualTo("ORD-" + order.getId());
             assertThat(message.memberId()).isEqualTo(member.getId());
             assertThat(message.stockCode()).isEqualTo("005930");
             assertThat(message.tradeSide()).isEqualTo("BUY");
@@ -170,15 +170,6 @@ class OrderMessagingTest {
         kafkaTemplate.send(record).get();
     }
 
-    private static KisOrderResponse kisSuccess(String orderNo) {
-        KisOrderResponse response = new KisOrderResponse();
-        response.setResultCode("0");
-        KisOrderResponse.Output output = new KisOrderResponse.Output();
-        output.setOrderNumber(orderNo);
-        output.setOrderTime("090000");
-        response.setOutput(output);
-        return response;
-    }
 
     private Consumer<String, String> consumer(String group) {
         Map<String, Object> props = KafkaTestUtils.consumerProps(group, "false", broker);

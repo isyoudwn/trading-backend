@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
-import static org.mockito.Mockito.never;
 
 import com.pda.common_service.exception.OrderException;
 import com.pda.common_service.messaging.OrderExpiredMessage;
@@ -36,8 +35,6 @@ import com.pda.trading_service.order.messaging.OrderExpiredHandler;
 import com.pda.trading_service.order.messaging.TradeFilledHandler;
 import com.pda.trading_service.order.repository.StockOrderRepository;
 import com.pda.trading_service.order.service.OrderService;
-import com.pda.trading_service.order.service.kis.KisOrderService;
-import com.pda.trading_service.order.service.kis.dto.KisOrderResponse;
 import com.pda.trading_service.strategy.domain.Strategy;
 import com.pda.trading_service.strategy.repository.jpa.StrategyRepository;
 import java.math.BigDecimal;
@@ -93,7 +90,6 @@ class AccountLedgerTest {
     @Autowired TradeFilledHandler tradeFilledHandler;
     @Autowired OrderExpiredHandler orderExpiredHandler;
 
-    @MockitoBean KisOrderService kisOrderService;
     @MockitoBean KisBalanceService kisBalanceService;
 
     Member member;
@@ -111,8 +107,6 @@ class AccountLedgerTest {
                 List.of(new KisBalanceResponse.BalanceItem(CODE, "삼성전자", "현금", "20", "20", "60000",
                         "1200000", "70000", "1400000", "200000", "16.67")),
                 List.of(new KisBalanceResponse.Summary("1000000", "1000000", "1000000"))));
-        given(kisOrderService.orderBuy(any())).willAnswer(inv -> kisSuccess());
-        given(kisOrderService.orderSell(any())).willAnswer(inv -> kisSuccess());
     }
 
     @Test
@@ -172,13 +166,12 @@ class AccountLedgerTest {
     }
 
     @Test
-    void 돈이_모자라면_주문을_만들지_않고_KIS도_부르지_않는다() {
+    void 돈이_모자라면_주문을_만들지_않는다() {
         // 70000 × 14 × 1.05 = 1029000 > 1000000
         assertThatThrownBy(() -> orderService.createOrder(buy(14, "70000")))
                 .isInstanceOf(OrderException.class);
 
         assertThat(orderCount()).isZero();
-        then(kisOrderService).should(never()).orderBuy(any());
         assertThat(account().getReservedCash()).isEqualByComparingTo("0");
         assertReconciled(account().getId());
     }
@@ -197,7 +190,6 @@ class AccountLedgerTest {
                 .isInstanceOf(OrderException.class);
 
         assertThat(orderCount()).isZero();
-        then(kisOrderService).should(never()).orderBuy(any());
     }
 
     @Test
@@ -238,20 +230,16 @@ class AccountLedgerTest {
     }
 
     @Test
-    void KIS가_거부하면_주문은_FAIL이고_묶은_돈을_푼다() {
-        KisOrderResponse rejected = new KisOrderResponse();
-        rejected.setResultCode("1");
-        given(kisOrderService.orderBuy(any())).willReturn(rejected);
-
+    void 주문을_해제하면_묶은_돈을_풀고_두_번_불러도_한_번만_푼다() {
         orderService.createOrder(buy(10, "70000"));
         Long orderId = lastOrderId();
+        assertThat(stockOrderRepository.findById(orderId).orElseThrow().getTradeId()).isEqualTo("ORD-" + orderId);
 
-        assertThat(stockOrderRepository.findById(orderId).orElseThrow().getOrderStatus()).isEqualTo(OrderStatus.FAIL);
+        accountService.releaseForOrder(orderId, "주문 취소");
+        accountService.releaseForOrder(orderId, "중복 호출");
+
         assertThat(account().getReservedCash()).isEqualByComparingTo("0");
         assertThat(postingRepository.existsByOrderIdAndPostingTypeIn(orderId, List.of(PostingType.BUY_RELEASE))).isTrue();
-        // 해제를 다시 불러도 한 번만
-        accountService.releaseForOrder(orderId, "중복 호출");
-        assertThat(account().getReservedCash()).isEqualByComparingTo("0");
         assertReconciled(account().getId());
     }
 
@@ -374,15 +362,6 @@ class AccountLedgerTest {
         return new OrderExpiredMessage(orderId, "T", LocalDateTime.now());
     }
 
-    private static KisOrderResponse kisSuccess() {
-        KisOrderResponse response = new KisOrderResponse();
-        response.setResultCode("0");
-        KisOrderResponse.Output output = new KisOrderResponse.Output();
-        output.setOrderNumber(String.format("%010d", TRADE_SEQ.getAndIncrement()));
-        output.setOrderTime("090000");
-        response.setOutput(output);
-        return response;
-    }
 
     private static Stock newStock(String code) {
         Stock stock;

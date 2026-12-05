@@ -31,12 +31,6 @@ execution:
   check:
     interval: 5s
     batch-size: 50
-  # KIS 실시간 체결통보 (모의투자: 31000 포트, H0STCNI9 / 실전: 21000 포트, H0STCNI0). HTS ID가 있는 회원만 구독한다.
-  notice:
-    enabled: ${KIS_FILL_NOTICE_ENABLED:true}
-    ws-url: ${KIS_WS_URL:ws://ops.koreainvestment.com:31000}
-    tr-id: ${KIS_FILL_NOTICE_TR_ID:H0STCNI9}
-    reconcile-interval: 30s
 
 management:
   endpoints:

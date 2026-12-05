@@ -7,7 +7,7 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
- * 체결계. KIS 주문 접수 이벤트를 받아 체결을 확인하고, 체결 내역을 저장한 뒤 체결 이벤트를 발행한다.
+ * 체결계(가상). 주문 접수 이벤트를 받아 최신 시세로 체결하고, 체결 내역을 저장한 뒤 체결 이벤트를 발행한다. 증권사에는 주문하지 않는다.
  */
 @SpringBootApplication(scanBasePackages = {
 		"com.pda.execution_service",

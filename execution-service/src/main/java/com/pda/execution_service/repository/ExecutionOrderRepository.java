@@ -15,13 +15,6 @@ public interface ExecutionOrderRepository extends JpaRepository<ExecutionOrder, 
 
     boolean existsByOrderId(Long orderId);
 
-    /** 체결 대기 주문이 있는 회원. 이 회원들만 체결통보를 구독한다. */
-    @Query("SELECT DISTINCT o.memberId FROM ExecutionOrder o WHERE o.status = :status")
-    List<Long> findMemberIdsByStatus(@Param("status") ExecutionOrderStatus status);
-
-    @Query("SELECT o.id FROM ExecutionOrder o WHERE o.memberId = :memberId AND o.status = :status")
-    List<Long> findIdsByMemberIdAndStatus(@Param("memberId") Long memberId, @Param("status") ExecutionOrderStatus status);
-
     @Query("SELECT o.id FROM ExecutionOrder o WHERE o.status = :status AND o.nextCheckAt <= :now ORDER BY o.nextCheckAt")
     List<Long> findDueIds(@Param("status") ExecutionOrderStatus status, @Param("now") LocalDateTime now, Pageable pageable);
 

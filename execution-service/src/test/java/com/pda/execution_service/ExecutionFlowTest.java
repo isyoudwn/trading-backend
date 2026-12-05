@@ -17,11 +17,10 @@ import com.pda.common_service.user.repository.MemberRepository;
 import com.pda.execution_service.domain.ExecutionOrder;
 import com.pda.execution_service.domain.ExecutionOrderStatus;
 import com.pda.execution_service.domain.ExecutionOutboxEvent;
-import com.pda.execution_service.kis.KisDailyExecutionClient;
-import com.pda.execution_service.kis.KisDailyExecutionClient.KisFill;
 import com.pda.execution_service.repository.ExecutionOrderRepository;
 import com.pda.execution_service.repository.ExecutionOutboxEventRepository;
 import com.pda.execution_service.repository.TradeExecutionRepository;
+import com.pda.execution_service.service.LatestPriceReader;
 import com.pda.execution_service.service.ExecutionCheckService;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -48,7 +47,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /**
- * ORDER_ACCEPTED 수신 → 체결 확인 → 체결 저장 + TRADE_FILLED 아웃박스 → Kafka 발행 흐름.
+ * ORDER_ACCEPTED 수신 → 최신 시세로 가상 체결 → 체결 저장 + TRADE_FILLED 아웃박스 → Kafka 발행 흐름.
  */
 @SpringBootTest(properties = "spring.kafka.listener.auto-startup=true")
 @ActiveProfiles("test")
@@ -68,7 +67,7 @@ class ExecutionFlowTest {
     @Autowired ExecutionCheckService executionCheckService;
     @Autowired OutboxRelay executionOutboxRelay;
 
-    @MockitoBean KisDailyExecutionClient kisDailyExecutionClient;
+    @MockitoBean LatestPriceReader latestPriceReader;
 
     @Test
     void 주문_접수부터_체결_이벤트_발행까지() throws Exception {
@@ -82,17 +81,16 @@ class ExecutionFlowTest {
         sendOrderAccepted(eventId, accepted(101L, "T-101", member.getId(), now));
         sendOrderAccepted(UUID.randomUUID().toString(), accepted(101L, "T-101", member.getId(), now));
         // 아직 체결 안 된 주문 (파티션이 하나라 이 주문이 들어오면 앞의 중복도 모두 처리된 것)
-        sendOrderAccepted(UUID.randomUUID().toString(), accepted(102L, "T-102", member.getId(), now));
+        sendOrderAccepted(UUID.randomUUID().toString(), accepted(102L, "T-102", member.getId(), now, "000660"));
 
         await().atMost(Duration.ofSeconds(20)).until(() -> executionOrderRepository.existsByOrderId(102L));
         // 다른 테스트가 만든 주문이 있을 수 있으므로 이 테스트의 주문만 센다
         assertThat(executionOrderRepository.findAll().stream()
                 .filter(o -> o.getOrderId() == 101L || o.getOrderId() == 102L)).hasSize(2);
 
-        given(kisDailyExecutionClient.findFullFill(any(), any(), eq("005930"), eq("T-101")))
-                .willReturn(Optional.of(new KisFill(10, 70000.0)));
-        given(kisDailyExecutionClient.findFullFill(any(), any(), eq("005930"), eq("T-102")))
-                .willReturn(Optional.empty());
+        // 005930은 시세가 있고, 000660은 아직 오늘 시세가 없다
+        given(latestPriceReader.latestPrice(eq("005930"), any())).willReturn(Optional.of(new BigDecimal("70000")));
+        given(latestPriceReader.latestPrice(eq("000660"), any())).willReturn(Optional.empty());
 
         int checked = executionCheckService.checkDueOrders(LocalDateTime.now(clock), 50);
 
@@ -170,30 +168,6 @@ class ExecutionFlowTest {
     }
 
     @Test
-    void 체결통보를_받으면_그_주문을_바로_조회해_반영한다() throws Exception {
-        Member member = memberRepository.save(
-                Member.create("exec-notice-user", "pw", "테스터", "12345678-01", "app-key", "app-secret"));
-        LocalDateTime now = LocalDateTime.now(clock);
-        sendOrderAccepted(UUID.randomUUID().toString(), accepted(401L, "0000000401", member.getId(), now));
-        await().atMost(Duration.ofSeconds(20)).until(() -> executionOrderRepository.existsByOrderId(401L));
-        given(kisDailyExecutionClient.findFullFill(any(), any(), eq("005930"), eq("0000000401")))
-                .willReturn(Optional.of(new KisFill(10, 70100.0)));
-
-        // 다른 회원의 통보나 모르는 주문번호는 무시한다
-        assertThat(executionCheckService.checkByNotice(member.getId() + 1000, "401")).isFalse();
-        assertThat(executionCheckService.checkByNotice(member.getId(), "999999")).isFalse();
-        assertThat(findByOrderId(401L).getStatus()).isEqualTo(ExecutionOrderStatus.WAITING);
-
-        // 통보의 주문번호 자릿수가 달라도 같은 주문으로 본다
-        assertThat(executionCheckService.checkByNotice(member.getId(), "401")).isTrue();
-
-        assertThat(findByOrderId(401L).getStatus()).isEqualTo(ExecutionOrderStatus.FILLED);
-        assertThat(tradeExecutionRepository.existsByStockOrderId(401L)).isTrue();
-        // 이미 반영된 주문에 통보가 또 오면 대기 주문이 아니므로 아무것도 하지 않는다
-        assertThat(executionCheckService.checkByNotice(member.getId(), "401")).isFalse();
-    }
-
-    @Test
     void 릴레이가_PENDING_아웃박스를_다시_발행한다() {
         ExecutionOutboxEvent outbox = outboxEventRepository.save(new ExecutionOutboxEvent(
                 "TRADE_FILLED", TradingTopics.TRADE_FILLED, "999", "{\"orderId\":999}", LocalDateTime.now(clock)));
@@ -209,7 +183,12 @@ class ExecutionFlowTest {
     }
 
     private OrderAcceptedMessage accepted(Long orderId, String tradeId, Long memberId, LocalDateTime now) {
-        return new OrderAcceptedMessage(orderId, tradeId, memberId, 1L, "005930", "BUY", 10,
+        return accepted(orderId, tradeId, memberId, now, "005930");
+    }
+
+    private OrderAcceptedMessage accepted(Long orderId, String tradeId, Long memberId, LocalDateTime now,
+                                          String stockCode) {
+        return new OrderAcceptedMessage(orderId, tradeId, memberId, 1L, stockCode, "BUY", 10,
                 new BigDecimal("70000"), now);
     }
 

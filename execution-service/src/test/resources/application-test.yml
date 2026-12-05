@@ -45,5 +45,3 @@ outbox:
 execution:
   check:
     enabled: false
-  notice:
-    enabled: false

@@ -14,8 +14,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * KIS 주문 접수 성공을 체결계에 알린다. 주문 상태 변경과 같은 트랜잭션에 아웃박스를 기록하고, 커밋 후 발행한다.
- * (예전에는 메모리 큐 TradeExecutionQueue에 넣었다.)
+ * 접수한 주문을 체결계에 넘긴다. 주문 저장·잔고 예약과 같은 트랜잭션에 아웃박스를 기록하고, 커밋 후 발행한다.
  */
 @Component
 @RequiredArgsConstructor

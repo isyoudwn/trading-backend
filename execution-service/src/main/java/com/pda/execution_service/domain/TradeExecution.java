@@ -53,12 +53,12 @@ public class TradeExecution extends BaseEntity {
     @Column(name = "code")
     private String stockCode;
 
-    public static TradeExecution filled(ExecutionOrder order, int filledQuantity, double avgPrice, LocalDateTime now) {
+    public static TradeExecution filled(ExecutionOrder order, int filledQuantity, BigDecimal price, LocalDateTime now) {
         TradeExecution execution = new TradeExecution();
         execution.stockOrderId = order.getOrderId();
         execution.tradeSide = order.getTradeSide();
         execution.quantity = filledQuantity;
-        execution.price = BigDecimal.valueOf(avgPrice);
+        execution.price = price;
         execution.status = TradeExecutionStatus.FILLED;
         execution.executionTime = now;
         execution.stockCode = order.getStockCode();

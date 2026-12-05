@@ -20,7 +20,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 /**
- * 체결계가 받은 주문 (ORDER_ACCEPTED 인박스 겸 체결 확인 작업 큐).
+ * 체결계가 받은 주문 (ORDER_ACCEPTED 인박스 겸 가상 체결 대기열).
  * 예전에는 메모리 큐(TradeExecutionQueue)라서 재시작하면 사라졌다.
  */
 @Getter
@@ -49,7 +49,7 @@ public class ExecutionOrder extends BaseEntity {
     @Column(name = "order_id", nullable = false, unique = true)
     private Long orderId;
 
-    /** KIS 주문번호 */
+    /** 주문번호 (ORD-{주문 id}) */
     @Column(name = "trade_id", nullable = false, length = 30)
     private String tradeId;
 

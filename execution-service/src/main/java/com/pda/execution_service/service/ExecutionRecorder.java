@@ -10,10 +10,10 @@ import com.pda.execution_service.domain.ExecutionOrder;
 import com.pda.execution_service.domain.ExecutionOrderStatus;
 import com.pda.execution_service.domain.ExecutionOutboxEvent;
 import com.pda.execution_service.domain.TradeExecution;
-import com.pda.execution_service.kis.KisDailyExecutionClient.KisFill;
 import com.pda.execution_service.repository.ExecutionOrderRepository;
 import com.pda.execution_service.repository.ExecutionOutboxEventRepository;
 import com.pda.execution_service.repository.TradeExecutionRepository;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import lombok.RequiredArgsConstructor;
@@ -22,7 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 체결 확인 결과를 한 트랜잭션으로 반영한다: 체결 내역 저장 + 주문 상태 변경 + TRADE_FILLED 아웃박스 기록.
+ * 가상 체결 결과를 한 트랜잭션으로 반영한다: 체결 내역 저장 + 주문 상태 변경 + TRADE_FILLED 아웃박스 기록.
  * 커밋 후 바로 발행하고, 실패하면 아웃박스 릴레이가 다시 보낸다.
  */
 @Slf4j
@@ -41,7 +41,7 @@ public class ExecutionRecorder {
     private final Clock clock;
 
     @Transactional
-    public void recordFill(Long executionOrderId, KisFill fill) {
+    public void recordFill(Long executionOrderId, BigDecimal price) {
         ExecutionOrder order = executionOrderRepository.findById(executionOrderId).orElseThrow();
         if (order.getStatus() != ExecutionOrderStatus.WAITING) {
             return;
@@ -55,7 +55,7 @@ public class ExecutionRecorder {
 
         LocalDateTime now = LocalDateTime.now(clock);
         TradeExecution execution = tradeExecutionRepository.save(
-                TradeExecution.filled(order, fill.filledQuantity(), fill.avgPrice(), now));
+                TradeExecution.filled(order, order.getOrderQuantity(), price, now));
         order.markFilled();
 
         TradeFilledMessage message = new TradeFilledMessage(

@@ -1,13 +1,9 @@
 package com.pda.execution_service.service;
 
-import com.pda.common_service.user.domain.Member;
-import com.pda.common_service.user.repository.MemberRepository;
 import com.pda.execution_service.domain.ExecutionOrder;
 import com.pda.execution_service.domain.ExecutionOrderStatus;
-import com.pda.execution_service.kis.KisDailyExecutionClient;
-import com.pda.execution_service.kis.KisDailyExecutionClient.KisFill;
-import com.pda.execution_service.kis.notice.KisFillNoticeParser;
 import com.pda.execution_service.repository.ExecutionOrderRepository;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -17,7 +13,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 /**
- * 체결 확인. KIS 호출은 DB 트랜잭션 밖에서 하고, 결과 반영만 {@link ExecutionRecorder}의 트랜잭션에서 한다.
+ * 가상 체결. 증권사에 주문하지 않고, 대기 주문을 그 종목의 최신 시세(1분봉 종가)로 전량 체결한다.
+ * 물량(호가 잔량)은 보지 않는다. 시세가 아직 없으면 다음 확인 때 다시 본다.
  */
 @Slf4j
 @Service
@@ -25,11 +22,10 @@ import org.springframework.stereotype.Service;
 public class ExecutionCheckService {
 
     private final ExecutionOrderRepository executionOrderRepository;
-    private final MemberRepository memberRepository;
-    private final KisDailyExecutionClient kisDailyExecutionClient;
+    private final LatestPriceReader latestPriceReader;
     private final ExecutionRecorder executionRecorder;
 
-    /** 확인할 때가 된 주문을 확인한다. 처리한 주문 수를 반환한다. */
+    /** 확인할 때가 된 주문을 체결한다. 처리한 주문 수를 반환한다. */
     public int checkDueOrders(LocalDateTime now, int limit) {
         int expired = expireStale(now);
         if (expired > 0) {
@@ -40,43 +36,19 @@ public class ExecutionCheckService {
                 ExecutionOrderStatus.WAITING, now, PageRequest.of(0, limit));
         for (Long id : dueIds) {
             try {
-                check(id);
+                match(id, now);
             } catch (Exception e) {
-                log.error("[체결계] 체결 확인 실패. executionOrderId={}", id, e);
+                log.error("[체결계] 체결 처리 실패. executionOrderId={}", id, e);
             }
         }
         return dueIds.size();
     }
 
-    /**
-     * 체결통보를 받은 주문을 바로 확인한다. 그 회원의 대기 주문 중 주문번호가 같은 것만 확인하고, 없으면 false.
-     */
-    public boolean checkByNotice(Long memberId, String orderNo) {
-        String target = KisFillNoticeParser.normalizeOrderNo(orderNo);
-        for (Long id : executionOrderRepository.findIdsByMemberIdAndStatus(memberId, ExecutionOrderStatus.WAITING)) {
-            ExecutionOrder order = executionOrderRepository.findById(id).orElse(null);
-            if (order != null && target.equals(KisFillNoticeParser.normalizeOrderNo(order.getTradeId()))) {
-                check(id);
-                return true;
-            }
-        }
-        return false;
-    }
-
-    void check(Long executionOrderId) {
+    void match(Long executionOrderId, LocalDateTime now) {
         ExecutionOrder order = executionOrderRepository.findById(executionOrderId).orElseThrow();
-        Member member = memberRepository.findById(order.getMemberId()).orElse(null);
-        if (member == null) {
-            log.warn("[체결계] 회원({}) 없음 → 다음에 다시 확인. orderId={}", order.getMemberId(), order.getOrderId());
-            executionRecorder.recordNotFilled(executionOrderId);
-            return;
-        }
-
-        Optional<KisFill> fill = kisDailyExecutionClient.findFullFill(
-                member, order.acceptedDate(), order.getStockCode(), order.getTradeId());
-
-        if (fill.isPresent()) {
-            executionRecorder.recordFill(executionOrderId, fill.get());
+        Optional<BigDecimal> price = latestPriceReader.latestPrice(order.getStockCode(), now.toLocalDate());
+        if (price.isPresent()) {
+            executionRecorder.recordFill(executionOrderId, price.get());
         } else {
             executionRecorder.recordNotFilled(executionOrderId);
         }
